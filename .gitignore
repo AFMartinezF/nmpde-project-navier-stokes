@@ -41,3 +41,6 @@
 *.app
 
 /*build*/
+
+# Other formats
+*.pdf

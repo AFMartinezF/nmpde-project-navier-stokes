@@ -17,11 +17,11 @@ void make_channel_mesh_2d(dealii::Triangulation<2> &mesh, const unsigned int n_r
   dealii::Triangulation<2> flat_mesh;
   dealii::GridGenerator::flatten_triangulation(quad_mesh, flat_mesh);
 
-  // Split each quad cell into triangles. Boundary tags are kept.
+  // Split each quad cell into triangles, boundary tags are kept
   dealii::GridGenerator::convert_hypercube_to_simplex_mesh(flat_mesh, mesh);
 
   // The splitting adds points halfway along straight edges, so those on the
-  // cylinder end up slightly inside the circle. Push them back onto it
+  // cylinder end up slightly inside the circle, push them back onto it
 
   const dealii::Point<2> center(Channel::cylinder_x, Channel::cylinder_y);
 
@@ -33,8 +33,8 @@ void make_channel_mesh_2d(dealii::Triangulation<2> &mesh, const unsigned int n_r
 
           const dealii::Triangulation<2>::face_iterator face = cell->face(f);
 
-          // We only care about edges on the cylinder. If the edge is not on the boundary, or its
-          // tag is not the cylinder's, "continue" skips it and goes to the next edge.
+          // We only care about edges on the cylinder, if the edge is not on the boundary, or its
+          // tag is not the cylinder's, "continue" skips it and goes to the next edge
           if (!face->at_boundary() || face->boundary_id() != Channel::cylinder) continue;
 
           // Visit the 2 end points of this cylinder edge (v = 0, 1)

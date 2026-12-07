@@ -20,7 +20,7 @@ namespace Channel
 }
 
 // Fill "mesh" (which must be empty) with a triangle mesh of the 2D channel with
-// the cylindrical hole. Each extra refinement makes the cells half as large.
+// the cylindrical hole, each extra refinement makes the cells half as large
 void make_channel_mesh_2d(dealii::Triangulation<2> &mesh, const unsigned int n_refinements);
 
 #endif

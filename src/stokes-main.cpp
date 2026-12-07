@@ -1,26 +1,19 @@
 #include "Stokes.hpp"
 
 // Main function
-int main(int /*argc*/, char * /*argv*/[]){
-  constexpr unsigned int dim = Stokes::dim;
+int main(){
+  // Kinematic viscosity of the benchmark
+  const double nu = 0.001;
 
-  const std::string mesh_filename = "../mesh/mesh-cube-20.msh";
-  const unsigned int degree = 1;
+  // Run on the three meshes, each one with cells half as large as the previous
+  for (unsigned int n_refinements = 0; n_refinements < 3; ++n_refinements){
+    Stokes problem(n_refinements, nu);
 
-  const std::function<double(const dealii::Point<dim> &)> mu = [](const dealii::Point<dim> &p){
-    if (p[0] < 0.5) return 100.0;
-    else return 1.0;
-  };
-
-  const std::function<double(const dealii::Point<dim> &)> f = [](const dealii::Point<dim> & /*p*/){ return 1.0; };
-  const std::function<double(const dealii::Point<dim> &)> sigma = [](const dealii::Point<dim> & /*p*/){ return 1.0; };
-
-  Stokes problem(mesh_filename, degree, mu, sigma, f);
-
-  problem.setup();
-  problem.assemble();
-  problem.solve();
-  problem.output();
+    problem.setup();
+    // problem.assemble();
+    // problem.solve();
+    // problem.output();
+  }
 
   return 0;
 }

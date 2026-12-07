@@ -8,29 +8,23 @@ void Stokes::setup(){
   std::cout << "  Number of elements = " << mesh.n_active_cells() << std::endl;
   std::cout << "-----------------------------------------------" << std::endl;
 
-  // Initialize the finite element space
   std::cout << "Initializing the finite element space" << std::endl;
-
-  // Taylor-Hood element: P2 for each of the "dim" velocity components, then P1 for the pressure
+  // Taylor-Hood element: P2 for each of the velocity components, P1 for the pressure
   fe = std::make_unique<dealii::FESystem<dim>>(dealii::FE_SimplexP<dim>(2), dim, dealii::FE_SimplexP<dim>(1), 1);
   std::cout << "  DoFs per cell              = " << fe->dofs_per_cell << std::endl;
 
-  // Integration rule on triangles, with 3 points per direction
+  // Integration rule on triangles, with accuracy level of 3
   quadrature = std::make_unique<dealii::QGaussSimplex<dim>>(3);
   std::cout << "  Quadrature points per cell = " << quadrature->size() << std::endl;
   std::cout << "-----------------------------------------------" << std::endl;
 
-  // Initialize the DoF handler
   std::cout << "Initializing the DoF handler" << std::endl;
-
   dof_handler.reinit(mesh);
   dof_handler.distribute_dofs(*fe);
   std::cout << "  Number of DoFs = " << dof_handler.n_dofs() << std::endl;
   std::cout << "-----------------------------------------------" << std::endl;
 
-  // Initialize the linear system
   std::cout << "Initializing the linear system" << std::endl;
-
   std::cout << "  Initializing the sparsity pattern" << std::endl;
   dealii::DynamicSparsityPattern dsp(dof_handler.n_dofs());
   dealii::DoFTools::make_sparsity_pattern(dof_handler, dsp);

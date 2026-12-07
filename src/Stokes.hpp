@@ -7,18 +7,12 @@
 #include <deal.II/dofs/dof_tools.h>
 
 #include <deal.II/fe/fe_simplex_p.h>
+#include <deal.II/fe/fe_system.h>
 #include <deal.II/fe/fe_values.h>
-#include <deal.II/fe/mapping_fe.h>
 
-#include <deal.II/grid/grid_generator.h>
-#include <deal.II/grid/grid_in.h>
-#include <deal.II/grid/grid_out.h>
 #include <deal.II/grid/tria.h>
 
 #include <deal.II/lac/dynamic_sparsity_pattern.h>
-#include <deal.II/lac/precondition.h>
-#include <deal.II/lac/solver_cg.h>
-#include <deal.II/lac/solver_gmres.h>
 #include <deal.II/lac/sparse_matrix.h>
 #include <deal.II/lac/vector.h>
 
@@ -26,82 +20,64 @@
 #include <deal.II/numerics/matrix_tools.h>
 #include <deal.II/numerics/vector_tools.h>
 
-#include <filesystem>
 #include <fstream>
 #include <iostream>
 
+#include "ChannelMesh.hpp"
+
 /**
- * Class managing the differential problem
+ * Class solving the steady Stokes problem on the 2D benchmark channel
  */
 class Stokes{
 public:
-  // Physical dimension (1D, 2D, 3D)
-  static constexpr unsigned int dim = 3;
+  // Physical dimension, this problem is 2D
+  static constexpr unsigned int dim = 2;
 
-  // Constructor
-  Stokes(const std::string &mesh_file_name_,
-                    const unsigned int &r_,
-                    const std::function<double(const dealii::Point<dim> &)> &mu_,
-                    const std::function<double(const dealii::Point<dim> &)> &sigma_,
-                    const std::function<double(const dealii::Point<dim> &)> &f_)
-    : mesh_file_name(mesh_file_name_), r(r_), mu(mu_), sigma(sigma_), f(f_){}
+  // Constructor, receives the number of mesh refinements and the viscosity
+  Stokes(const unsigned int n_refinements_, const double nu_)
+    : n_refinements(n_refinements_), nu(nu_){}
 
-  // Initialization
+  // Creates the mesh, numbers the unknowns and prepares the empty linear system
   void setup();
 
-  // System assembly
+  // Fills the matrix and right-hand side using the weak form
   void assemble();
 
-  // System solution
+  // Solves the linear system
   void solve();
 
-  // Output
+  // Writes the solution to a file for ParaView
   void output() const;
 
-  // Compute the error against a given exact solution
-  double compute_error(const dealii::VectorTools::NormType &norm_type, const dealii::Function<dim> &exact_solution) const;
-
 protected:
-  // Name of the mesh
-  const std::string mesh_file_name;
+  // How many times the mesh is refined, each time the cells become half as large
+  const unsigned int n_refinements;
 
-  // Polynomial degree
-  const unsigned int r;
+  // Kinematic viscosity
+  const double nu;
 
-  // Diffusion coefficient
-  std::function<double(const dealii::Point<dim> &)> mu;
-
-  // Reaction coefficient
-  std::function<double(const dealii::Point<dim> &)> sigma;
-
-  // Forcing term
-  std::function<double(const dealii::Point<dim> &)> f;
-
-  // Triangulation
+  // Triangles covering the channel
   dealii::Triangulation<dim> mesh;
 
-  // Finite element space
+  // Functions used on each triangle (velocity and pressure)
   std::unique_ptr<dealii::FiniteElement<dim>> fe;
 
-  // Quadrature formula
+  // Points and weights used to compute integrals on a triangle
   std::unique_ptr<dealii::Quadrature<dim>> quadrature;
 
-  // Quadrature formula for boundary integrals
-  std::unique_ptr<dealii::Quadrature<dim - 1>> quadrature_boundary;
-
-  // DoF handler
+  // Gives a number to every unknown
   dealii::DoFHandler<dim> dof_handler;
 
-  // Sparsity pattern
+  // Positions of the matrix entries that can be non-zero
   dealii::SparsityPattern sparsity_pattern;
 
-  // System matrix
+  // Matrix of the linear system
   dealii::SparseMatrix<double> system_matrix;
 
-  // System right-hand side
+  // Right-hand side of the linear system
   dealii::Vector<double> system_rhs;
 
-  // System solution
+  // Solution of the linear system, velocity and pressure values
   dealii::Vector<double> solution;
 };
 

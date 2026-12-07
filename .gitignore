@@ -42,5 +42,6 @@
 
 /*build*/
 
-# Other formats
+# Others files & formats
 *.pdf
+*CLAUDE.md

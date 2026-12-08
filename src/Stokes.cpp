@@ -1,5 +1,20 @@
 #include "Stokes.hpp"
 
+#include <deal.II/base/function.h>
+
+#include <cmath>
+
+class InletVelocity : public dealii::Function<Stokes::dim>{
+public:
+  InletVelocity() : dealii::Function<Stokes::dim>(Stokes::dim + 1){}
+
+  double value(const dealii::Point<Stokes::dim> &p, const unsigned int component) const override{
+    const double max_velocity = 0.3;
+    if (component == 0) return 4.0 * max_velocity * p[1] * (Channel::height - p[1]) / (Channel::height * Channel::height);
+    return 0.0;
+  }
+};
+
 void Stokes::setup(){
   std::cout << "===============================================" << std::endl;
   // Create the mesh
@@ -39,61 +54,79 @@ void Stokes::setup(){
   solution.reinit(dof_handler.n_dofs());
 }
 
-// NEXT STEP, assemble: uncomment and complete
+void Stokes::assemble(){
+  std::cout << "-----------------------------------------------" << std::endl;
+  std::cout << "  Assembling the linear system" << std::endl;
 
-// void Stokes::assemble(){
-//   std::cout << "===============================================" << std::endl;
-//
-//   std::cout << "  Assembling the linear system" << std::endl;
-//
-//   // Number of local DoFs for each element
-//   const unsigned int dofs_per_cell = fe->dofs_per_cell;
-//
-//   // Number of quadrature points for each element
-//   const unsigned int n_q = quadrature->size();
-//
-//   dealii::FEValues<dim> fe_values(*fe, *quadrature, dealii::update_values | dealii::update_gradients | dealii::update_JxW_values);
-//
-//   // Local matrix and vector
-//   dealii::FullMatrix<double> cell_matrix(dofs_per_cell, dofs_per_cell);
-//   dealii::Vector<double> cell_rhs(dofs_per_cell);
-//
-//   std::vector<dealii::types::global_dof_index> dof_indices(dofs_per_cell);
-//
-//   // Reset the global matrix and vector, just in case
-//   system_matrix = 0.0;
-//   system_rhs = 0.0;
-//
-//   for (const dealii::DoFHandler<dim>::active_cell_iterator &cell : dof_handler.active_cell_iterators()){
-//     fe_values.reinit(cell);
-//
-//     cell_matrix = 0.0;
-//     cell_rhs = 0.0;
-//
-//     for (unsigned int q = 0; q < n_q; ++q){
-//       for (unsigned int i = 0; i < dofs_per_cell; ++i){
-//         for (unsigned int j = 0; j < dofs_per_cell; ++j){
-//           // The three Stokes terms of the weak form go here
-//         }
-//       }
-//     }
-//
-//     cell->get_dof_indices(dof_indices);
-//
-//     system_matrix.add(dof_indices, cell_matrix);
-//     system_rhs.add(dof_indices, cell_rhs);
-//   }
-//
-//   // Dirichlet boundary conditions, still to be filled: parabola on the inlet, zero on walls and cylinder
-//   std::map<dealii::types::global_dof_index, double> boundary_values;
-//   dealii::Functions::ZeroFunction<dim> bc_function;
-//
-//   std::map<dealii::types::boundary_id, const dealii::Function<dim> *> boundary_functions;
-//
-//   dealii::VectorTools::interpolate_boundary_values(dof_handler, boundary_functions, boundary_values);
-//
-//   dealii::MatrixTools::apply_boundary_values(boundary_values, system_matrix, solution, system_rhs, true);
-// }
+  // Make a calculator for each triangle element given its dofs and quadrature points. Updates values, gradients and weights
+  const unsigned int dofs_per_cell = fe->dofs_per_cell;
+  const unsigned int n_q = quadrature->size();
+  dealii::FEValues<dim> fe_values(*fe, *quadrature, dealii::update_values | dealii::update_gradients | dealii::update_JxW_values);
+
+  const dealii::FEValuesExtractors::Vector velocity(0);
+  const dealii::FEValuesExtractors::Scalar pressure(dim);
+
+  // Initialize a 15x15 matrix with the integrals for each dof and 15x1 vector for the r.h.s.
+  dealii::FullMatrix<double> cell_matrix(dofs_per_cell, dofs_per_cell);
+  dealii::Vector<double> cell_rhs(dofs_per_cell);
+  std::vector<dealii::types::global_dof_index> dof_indices(dofs_per_cell);
+  system_matrix = 0.0;
+  system_rhs = 0.0;
+
+  // Loop over the triangles of the mesh
+  for (const dealii::DoFHandler<dim>::active_cell_iterator &cell : dof_handler.active_cell_iterators()){
+    fe_values.reinit(cell); // Point calculator to the current triangle
+
+    cell_matrix = 0.0;
+    cell_rhs = 0.0;
+
+    for (unsigned int q = 0; q < n_q; ++q){
+      for (unsigned int i = 0; i < dofs_per_cell; ++i){
+        for (unsigned int j = 0; j < dofs_per_cell; ++j){
+        // Computes the integrals: ∫ ν ∇u:∇v, −∫ p div v and −∫ q div u
+        // JxW(q) is the weight adapted to the size of this particular triangle
+          cell_matrix(i, j) += nu * dealii::scalar_product(fe_values[velocity].gradient(i, q), fe_values[velocity].gradient(j, q)) * fe_values.JxW(q);
+          cell_matrix(i, j) -= fe_values[velocity].divergence(i, q) * fe_values[pressure].value(j, q) * fe_values.JxW(q);
+          cell_matrix(i, j) -= fe_values[pressure].value(i, q) * fe_values[velocity].divergence(j, q) * fe_values.JxW(q);
+        }
+      }
+    }
+
+    // Save the global numbers of the dofs of this triangle and add them into the global system
+    cell->get_dof_indices(dof_indices);
+    system_matrix.add(dof_indices, cell_matrix);
+    system_rhs.add(dof_indices, cell_rhs);
+  }
+
+  dealii::Vector<double> test_x(dof_handler.n_dofs());
+  dealii::Vector<double> test_y(dof_handler.n_dofs());
+  for (unsigned int k = 0; k < dof_handler.n_dofs(); ++k){
+    test_x[k] = std::sin(k);
+    test_y[k] = std::cos(k);
+  }
+  const double symmetry_error = std::abs(system_matrix.matrix_scalar_product(test_x, test_y) - system_matrix.matrix_scalar_product(test_y, test_x));
+  std::cout << "  CHECK symmetry error       = " << symmetry_error << std::endl;
+
+  const InletVelocity inlet_velocity;
+  const dealii::Functions::ZeroFunction<dim> zero_velocity(dim + 1);
+
+  // Assign boundary conditions to inlet, outlet and walls
+  std::map<dealii::types::boundary_id, const dealii::Function<dim> *> boundary_functions;
+  boundary_functions[Channel::inlet] = &inlet_velocity;
+  boundary_functions[Channel::cylinder] = &zero_velocity;
+  boundary_functions[Channel::walls] = &zero_velocity;
+
+  // Computes the actual boundary values
+  std::map<dealii::types::global_dof_index, double> boundary_values;
+  dealii::VectorTools::interpolate_boundary_values(dof_handler, boundary_functions, boundary_values, fe->component_mask(velocity));
+  dealii::MatrixTools::apply_boundary_values(boundary_values, system_matrix, solution, system_rhs, true);
+
+  double largest_value = 0.0;
+  for (const std::pair<const dealii::types::global_dof_index, double> &entry : boundary_values) largest_value = std::max(largest_value, entry.second);
+  std::cout << "  CHECK forced values        = " << boundary_values.size() << std::endl;
+  std::cout << "  CHECK largest forced value = " << largest_value << std::endl;
+  std::cout << "  CHECK right-hand side norm = " << system_rhs.l2_norm() << std::endl;
+}
 
 // LATER, solve: uncomment and complete
 

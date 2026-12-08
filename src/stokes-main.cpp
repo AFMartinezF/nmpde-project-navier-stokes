@@ -10,7 +10,7 @@ int main(){
     Stokes problem(n_refinements, nu);
 
     problem.setup();
-    // problem.assemble();
+    problem.assemble();
     // problem.solve();
     // problem.output();
   }

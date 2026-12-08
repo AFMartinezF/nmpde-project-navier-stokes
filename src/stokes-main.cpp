@@ -11,8 +11,8 @@ int main(){
 
     problem.setup();
     problem.assemble();
-    // problem.solve();
-    // problem.output();
+    problem.solve();
+    problem.output();
   }
 
   return 0;

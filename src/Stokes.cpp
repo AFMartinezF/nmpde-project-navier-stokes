@@ -2,8 +2,6 @@
 
 #include <deal.II/base/function.h>
 
-#include <cmath>
-
 class InletVelocity : public dealii::Function<Stokes::dim>{
 public:
   InletVelocity() : dealii::Function<Stokes::dim>(Stokes::dim + 1){}
@@ -98,15 +96,6 @@ void Stokes::assemble(){
     system_rhs.add(dof_indices, cell_rhs);
   }
 
-  dealii::Vector<double> test_x(dof_handler.n_dofs());
-  dealii::Vector<double> test_y(dof_handler.n_dofs());
-  for (unsigned int k = 0; k < dof_handler.n_dofs(); ++k){
-    test_x[k] = std::sin(k);
-    test_y[k] = std::cos(k);
-  }
-  const double symmetry_error = std::abs(system_matrix.matrix_scalar_product(test_x, test_y) - system_matrix.matrix_scalar_product(test_y, test_x));
-  std::cout << "  CHECK symmetry error       = " << symmetry_error << std::endl;
-
   const InletVelocity inlet_velocity;
   const dealii::Functions::ZeroFunction<dim> zero_velocity(dim + 1);
 
@@ -120,41 +109,47 @@ void Stokes::assemble(){
   std::map<dealii::types::global_dof_index, double> boundary_values;
   dealii::VectorTools::interpolate_boundary_values(dof_handler, boundary_functions, boundary_values, fe->component_mask(velocity));
   dealii::MatrixTools::apply_boundary_values(boundary_values, system_matrix, solution, system_rhs, true);
-
-  double largest_value = 0.0;
-  for (const std::pair<const dealii::types::global_dof_index, double> &entry : boundary_values) largest_value = std::max(largest_value, entry.second);
-  std::cout << "  CHECK forced values        = " << boundary_values.size() << std::endl;
-  std::cout << "  CHECK largest forced value = " << largest_value << std::endl;
-  std::cout << "  CHECK right-hand side norm = " << system_rhs.l2_norm() << std::endl;
 }
 
-// LATER, solve: uncomment and complete
+void Stokes::solve(){
+  std::cout << "-----------------------------------------------" << std::endl;
+  std::cout << "  Solving the linear system" << std::endl;
 
-// void Stokes::solve(){
-//   std::cout << "===============================================" << std::endl;
-//
-//   std::cout << "  Solving the linear system" << std::endl;
-//
-//   // The direct solver goes here
-// }
+  dealii::Timer timer;
+  dealii::SparseDirectUMFPACK direct_solver; // Using direct solver
 
-// LATER, output: uncomment and complete
+  // initialize factorizes the matrix, vmult uses that to solve the system
+  direct_solver.initialize(system_matrix);
+  direct_solver.vmult(solution, system_rhs);
+  timer.stop();
+  std::cout << "  Solver time         = " << timer.wall_time() << " s" << std::endl;
 
-// void Stokes::output() const{
-//   std::cout << "===============================================" << std::endl;
-//
-//   dealii::DataOut<dim> data_out;
-//
-//   // Still to be adapted: separate names for velocity and pressure
-//   data_out.add_data_vector(dof_handler, solution, "solution");
-//   data_out.build_patches();
-//
-//   // One output file for each mesh
-//   const std::string output_file_name = "stokes-" + std::to_string(n_refinements) + ".vtk";
-//   std::ofstream output_file(output_file_name);
-//   data_out.write_vtk(output_file);
-//
-//   std::cout << "Output written to " << output_file_name << std::endl;
-//
-//   std::cout << "===============================================" << std::endl;
-// }
+  // Compute and print residual
+  dealii::Vector<double> residual(dof_handler.n_dofs());
+  system_matrix.vmult(residual, solution);
+  residual -= system_rhs;
+  std::cout << "  CHECK residual norm = " << residual.l2_norm() << std::endl;
+}
+
+void Stokes::output() const{
+  std::cout << "-----------------------------------------------" << std::endl;
+  // Assign labels to the solution vector components: horizontal velocity, vertical velocity and pressure
+  std::vector<std::string> names(dim, "velocity");
+  names.push_back("pressure");
+
+  // Threat velocities as part of a vector, and pressure as a scalar
+  std::vector<dealii::DataComponentInterpretation::DataComponentInterpretation> interpretation(dim, dealii::DataComponentInterpretation::component_is_part_of_vector);
+  interpretation.push_back(dealii::DataComponentInterpretation::component_is_scalar);
+
+  // Creates the file writer and gives the data solution
+  dealii::DataOut<dim> data_out;
+  data_out.add_data_vector(dof_handler, solution, names, interpretation);
+  data_out.build_patches();
+
+  // Writes the files with named based on number of refinements
+  const std::string output_file_name = "stokes-" + std::to_string(n_refinements) + ".vtk";
+  std::ofstream output_file(output_file_name);
+  data_out.write_vtk(output_file);
+
+  std::cout << "  Output written to " << output_file_name << std::endl;
+}

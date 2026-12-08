@@ -1,0 +1,317 @@
+#include "NavierStokes.hpp"
+
+void
+NavierStokes::setup()
+{
+  std::cout << "===============================================" << std::endl;
+
+  // Create the mesh.
+  {
+    std::cout << "Initializing the mesh" << std::endl;
+
+    // Read the mesh from file.
+    GridIn<dim> grid_in;
+    grid_in.attach_triangulation(mesh);
+
+    std::ifstream mesh_file(mesh_file_name);
+    grid_in.read_msh(mesh_file);
+
+    std::cout << "  Number of elements = " << mesh.n_active_cells()
+              << std::endl;
+
+    std::map<types::boundary_id, unsigned int> boundary_count;
+    std::map<types::material_id, unsigned int> material_count;
+
+    for (const auto &cell : mesh.active_cell_iterators())
+      {
+        ++material_count[cell->material_id()];
+        for (const auto &face : cell->face_iterators())
+          {
+            if (face->at_boundary())
+              {
+                ++boundary_count[face->boundary_id()];
+              }
+          }
+      }
+    std::cout << "  Boundary IDs (id: #faces)" << std::endl;
+    for (const auto &[id, n] : boundary_count)
+      std::cout << "    " << id << ": " << n << std::endl;
+
+    std::cout << "  Material IDs (id: #cells)" << std::endl;
+    for (const auto &[id, n] : material_count)
+      std::cout << "    " << id << ": " << n << std::endl;
+  }
+
+  std::cout << "-----------------------------------------------" << std::endl;
+
+  // Initialize the finite element space.
+  {
+    std::cout << "Initializing the finite element space" << std::endl;
+
+    fe_pres = std::make_unique<FE_SimplexP<dim>>(r);
+    fe_vel = std::make_unique<FE_SimplexP<dim>>(r+1);
+    fe = std::make_unique<FESystem<dim>>(
+      *fe_vel, dim,
+      *fe_pres, 1
+    );
+
+    std::cout << "  Degree of velocity                  = " << fe_vel->degree << std::endl;
+    std::cout << "  velocity DoFs per cell              = " << fe_vel->dofs_per_cell
+              << std::endl;
+
+    std::cout << "  Degree of pressure                  = " << fe_pres->degree << std::endl;
+    std::cout << "  pressure DoFs per cell              = " << fe_pres->dofs_per_cell
+              << std::endl;
+    
+    std::cout << "  Degree                              = " << fe->degree << std::endl;
+    std::cout << "  DoFs per cell                       = " << fe->dofs_per_cell
+              << std::endl;
+
+    quadrature = std::make_unique<QGaussSimplex<dim>>(fe->degree + 1);
+
+    std::cout << "  Quadrature points per cell          = " << quadrature->size()
+              << std::endl;
+
+    quadrature_boundary = std::make_unique<QGaussSimplex<dim - 1>>(fe->degree + 1);
+
+    std::cout << "  Quadrature points per boundary cell = " << quadrature_boundary->size()
+              << std::endl;
+  }
+
+  std::cout << "-----------------------------------------------" << std::endl;
+
+  // Initialize the DoF handler.
+  {
+    std::cout << "Initializing the DoF handler" << std::endl;
+
+    dof_handler.reinit(mesh);
+    dof_handler.distribute_dofs(*fe);
+
+    std::vector<unsigned int> block_component(dim + 1, 0);
+    block_component[dim] = 1;
+    DoFRenumbering::component_wise(dof_handler, block_component);
+
+    dofs_per_block =
+      DoFTools::count_dofs_per_fe_block(dof_handler, block_component);
+    const unsigned int n_u = dofs_per_block[0];
+    const unsigned int n_p = dofs_per_block[1];
+
+    std::cout << "  Number of DoFs = " << dof_handler.n_dofs() << std::endl;
+  }
+
+  std::cout << "-----------------------------------------------" << std::endl;
+
+  // Initialize the linear system.
+  {
+    std::cout << "Initializing the linear system" << std::endl;
+
+    std::cout << "  Initializing the sparsity pattern" << std::endl;
+
+    Table<2, DoFTools::Coupling> coupling(dim + 1, dim + 1);
+    for (unsigned int c = 0; c < dim + 1; ++c) {
+      for (unsigned int d = 0; d < dim + 1; ++d) {
+        coupling[c][d] = (c == dim && d == dim) ? DoFTools::none
+                                                : DoFTools::always;
+      }
+    }
+    BlockDynamicSparsityPattern dsp(dofs_per_block, dofs_per_block);
+    DoFTools::make_sparsity_pattern(dof_handler, coupling, dsp);
+    sparsity_pattern.copy_from(dsp);
+
+    std::cout << "  Initializing the system matrix" << std::endl;
+    stiffness_matrix.reinit(sparsity_pattern);
+    mass_matrix.reinit(sparsity_pattern);
+    transport_matrix.reinit(sparsity_pattern);
+    system_matrix.reinit(sparsity_pattern);
+
+    std::cout << "  Initializing the system right-hand side" << std::endl;
+    system_rhs.reinit(dofs_per_block);
+    std::cout << "  Initializing the solution vector" << std::endl;
+    solution.reinit(dofs_per_block);
+  }
+}
+
+
+void
+NavierStokes::assemble()
+{
+  std::cout << "===============================================" << std::endl;
+
+  std::cout << "  Assembling the linear system" << std::endl;
+
+  // Number of local DoFs for each element.
+  const unsigned int dofs_per_cell = fe->dofs_per_cell;
+
+  // Number of quadrature points for each element.
+  const unsigned int n_q = quadrature->size();
+
+  FEValues<dim> fe_values(*fe,
+                          *quadrature,
+                          update_values | update_gradients |
+                            update_quadrature_points | update_JxW_values);
+
+  const FEValuesExtractors::Vector velocity(0);
+  const FEValuesExtractors::Scalar pressure(dim);
+
+  // Local matrix and vector.
+  FullMatrix<double> cell_matrix(dofs_per_cell, dofs_per_cell);
+  Vector<double>     cell_rhs(dofs_per_cell);
+
+  std::vector<types::global_dof_index> dof_indices(dofs_per_cell);
+
+  // Reset the global matrix and vector, just in case.
+  system_matrix = 0.0;
+  system_rhs    = 0.0;
+
+  // Assemble the time independent component of the system matrix
+  for (const auto &cell : dof_handler.active_cell_iterators())
+    {
+      fe_values.reinit(cell);
+
+      cell_matrix = 0.0;
+      cell_rhs    = 0.0;
+
+      for (unsigned int q = 0; q < n_q; ++q)
+        {
+          const double         nu_loc    = nu(fe_values.quadrature_point(q));
+          const Tensor<1, dim> f_loc     = f(fe_values.quadrature_point(q));
+
+          for (unsigned int i = 0; i < dofs_per_cell; ++i)
+            {
+              const Tensor<2, dim> grad_v = fe_values[velocity].gradient(i, q);
+              const double         div_v  = fe_values[velocity].divergence(i,q);
+              const Tensor<1, dim> v      = fe_values[velocity].value(i, q);
+              const double         q_i    = fe_values[pressure].value(i, q);
+
+              for (unsigned int j = 0; j < dofs_per_cell; ++j)
+                {
+                  const Tensor<2, dim> grad_u = fe_values[velocity].gradient(j, q);
+                  const double         div_u  = fe_values[velocity].divergence(j, q);
+                  const double         p_j    = fe_values[pressure].value(j, q);
+
+                  cell_matrix(i, j) += (nu_loc * scalar_product(grad_u, grad_v)
+                                       - p_j * div_v
+                                       - q_i * div_u)
+                                       * fe_values.JxW(q);
+                }
+
+              cell_rhs(i) += scalar_product(f_loc, v) * fe_values.JxW(q);
+            }
+        }
+
+      cell->get_dof_indices(dof_indices);
+
+      system_matrix.add(dof_indices, cell_matrix);
+      system_rhs.add(dof_indices, cell_rhs);
+    }
+
+  // Boundary conditions.
+  {
+    InletVelocity inlet;
+    Functions::ZeroFunction<dim> zero(dim+1);
+
+    std::map<types::boundary_id, const Function<dim> *> boundary_functions;
+    boundary_functions[1] = &inlet;
+    boundary_functions[3] = &zero;
+    boundary_functions[4] = &zero;
+    boundary_functions[5] = &zero;
+
+    std::map<types::global_dof_index, double> boundary_values;
+    VectorTools::interpolate_boundary_values(dof_handler,
+                                             boundary_functions,
+                                             boundary_values,
+                                             fe->component_mask(velocity));
+
+    MatrixTools::apply_boundary_values(
+      boundary_values, system_matrix, solution, system_rhs, false);
+  }
+
+}
+
+void
+NavierStokes::solve()
+{
+  std::cout << "===============================================" << std::endl;
+
+  // PreconditionIdentity preconditioner;
+
+  // PreconditionJacobi preconditioner;
+  // preconditioner.initialize(system_matrix);
+
+  // PreconditionSOR preconditioner;
+  // preconditioner.initialize(
+  //   system_matrix,
+  //   PreconditionSOR<SparseMatrix<double>>::AdditionalData(1.0));
+
+  //PreconditionSSOR preconditioner;
+  //preconditioner.initialize(
+  //  system_matrix, PreconditionSSOR<SparseMatrix<double>>::AdditionalData(1.0));
+
+  SolverControl solver_control( 10000, 1.0e-6);
+
+  SolverGMRES<BlockVector<double>>::AdditionalData gmres_data(200);
+  SolverGMRES<BlockVector<double>> solver(solver_control, gmres_data);
+
+  std::cout << "  Solving the linear system" << std::endl;
+
+  solver.solve(system_matrix, solution, system_rhs, PreconditionIdentity());
+  std::cout << "  " << solver_control.last_step() << " GMRES iterations"
+            << std::endl;
+}
+
+
+void
+NavierStokes::output() const
+{
+  std::cout << "===============================================" << std::endl;
+
+  std::vector<std::string> names(dim, "velocity");
+  names.push_back("pressure");
+
+  std::vector<DataComponentInterpretation::DataComponentInterpretation>
+    interpretation(dim, DataComponentInterpretation::component_is_part_of_vector);
+  interpretation.push_back(DataComponentInterpretation::component_is_scalar);
+
+  DataOut<dim> data_out;
+
+  data_out.add_data_vector(dof_handler, solution, names, interpretation);
+  data_out.build_patches();
+
+  // Use std::filesystem to construct the output file name based on the
+  // mesh file name.
+  const std::filesystem::path mesh_path(mesh_file_name);
+  const std::string           output_file_name =
+    "output-" + mesh_path.stem().string() + ".vtk";
+  std::ofstream output_file(output_file_name);
+  data_out.write_vtk(output_file);
+
+  std::cout << "Output written to " << output_file_name << std::endl;
+
+  std::cout << "===============================================" << std::endl;
+}
+
+/*
+double
+DiffusionReaction::compute_error(const VectorTools::NormType &norm_type,
+                                 const Function<dim> &exact_solution) const
+{
+  const QGaussSimplex<dim> quadrature_error(r + 2);
+
+  FE_SimplexP<dim> fe_linear(1);
+  MappingFE        mapping(fe_linear);
+
+  Vector<double> error_per_cell(mesh.n_active_cells());
+  VectorTools::integrate_difference(mapping,
+                                    dof_handler,
+                                    solution,
+                                    exact_solution,
+                                    error_per_cell,
+                                    quadrature_error,
+                                    norm_type);
+
+  const double error =
+    VectorTools::compute_global_error(mesh, error_per_cell, norm_type);
+
+  return error;
+}
+  */

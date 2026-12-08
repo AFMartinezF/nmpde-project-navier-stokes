@@ -1,0 +1,38 @@
+#include "NavierStokes.hpp"
+
+// Main function.
+int
+main(int /*argc*/, char * /*argv*/[])
+{
+ constexpr unsigned int dim = NavierStokes::dim;
+
+  const std::string  mesh_file_name = "../mesh/navierStokes2D.msh";
+  const unsigned int r              = 1;
+
+  const double T     = 1.0;
+  const double dt    = 0.01;
+  const double theta = 1.0;
+
+  class InitialVelocity : public Function<dim>
+  {
+    public:
+      InitialVelocity() : Function<dim>(dim+1) {}
+      double value(const Point<dim> &, const unsigned int /*component*/) const override
+      { return 0.0; }
+  };
+  InitialVelocity u0;
+
+  const auto nu = [](const Point<dim> & /*p*/) { return 1.0e-3; };
+  const auto f  = [](const Point<dim> & /*p*/) -> Tensor<1, dim> { 
+    return Tensor<1, dim>();
+   };
+
+  NavierStokes problem(mesh_file_name, r, T, dt, theta, nu, f, u0);
+
+  problem.setup();
+  problem.assemble();
+  problem.solve();
+  problem.output();
+
+  return 0;
+}

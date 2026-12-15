@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.12.0)
 project(group_project LANGUAGES CXX C)
 
-include(../common/cmake-common.cmake)
+include(${CMAKE_CURRENT_SOURCE_DIR}/common/cmake-common.cmake)
 
 add_library(NavierStokes STATIC src/NavierStokes.cpp)
 deal_ii_setup_target(NavierStokes)

@@ -41,3 +41,7 @@
 *.app
 
 /*build*/
+
+# Others files & formats
+*.pdf
+*CLAUDE.md

@@ -26,11 +26,10 @@ $ make
 ```
 
 ## Executing
-The executables will be created into `build` folder.
+The executables are created in the `build` folder. Run them from there, since the mesh path is relative (`../mesh/navierStokes2D.msh`).
 
-### 1. Generate the meshes
-Run on the terminal the following command
+### `execute`
+Solves the 2D Navier-Stokes problem with the mesh `mesh/navierStokes2D.msh`. The parameters (polynomial degree `r`, final time `T`, time step `dt`, `theta`, viscosity `nu`, forcing `f` and initial condition) are set in `src/execute.cpp`, so rebuild with `make` after changing them.
 ```bash
-$ ./mesh-test
+$ ./execute
 ```
-It will print a summary of the meshes info and save the `mesh-[number].vtk` files.

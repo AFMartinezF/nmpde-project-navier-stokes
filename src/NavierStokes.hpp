@@ -3,6 +3,7 @@
 
 #include <deal.II/base/quadrature_lib.h>
 #include <deal.II/base/table.h>
+#include <deal.II/base/timer.h>
 
 #include <deal.II/dofs/dof_handler.h>
 #include <deal.II/dofs/dof_renumbering.h>
@@ -159,6 +160,10 @@ public:
                 const Function<dim>         &exact_solution) const;
 
 protected:
+  // Measures the wall time of each section, prints a summary table when the program ends
+  mutable dealii::TimerOutput timer{std::cout, dealii::TimerOutput::summary,
+                                    dealii::TimerOutput::wall_times};
+
   // Name of the mesh.
   const std::string mesh_file_name;
 

@@ -3,6 +3,8 @@
 void
 NavierStokes::setup()
 {
+  dealii::TimerOutput::Scope timer_section(timer, "setup");
+
   std::cout << "===============================================" << std::endl;
 
   // Create the mesh.
@@ -139,6 +141,8 @@ NavierStokes::setup()
 void
 NavierStokes::assemble()
 {
+  dealii::TimerOutput::Scope timer_section(timer, "assemble constant matrices");
+
   std::cout << "===============================================" << std::endl;
 
   std::cout << "  Assembling the stiffness, mass and forcing" << std::endl;
@@ -220,6 +224,8 @@ NavierStokes::assemble()
 void
 NavierStokes::solve_time_step(const unsigned int time_step)
 {
+  timer.enter_subsection("assemble transport");
+
   // Assemble transport matrix.
   const unsigned int dofs_per_cell = fe->dofs_per_cell;
 
@@ -277,6 +283,9 @@ NavierStokes::solve_time_step(const unsigned int time_step)
       transport_matrix.add(dof_indices, cell_transport);
     }
 
+  timer.leave_subsection();
+  timer.enter_subsection("build system and BCs");
+
   // Build LHS (M/dt + theta * (A + C)).
   system_matrix.copy_from(mass_matrix);
   system_matrix *= 1.0 / dt;
@@ -314,11 +323,18 @@ NavierStokes::solve_time_step(const unsigned int time_step)
       boundary_values, system_matrix, solution, system_rhs, false);
   }
 
+  timer.leave_subsection();
+  timer.enter_subsection("preconditioner setup");
+
   // Apply SIMPLE preconditioner.
   SimplePreconditioner preconditioner;
   preconditioner.initialize(system_matrix.block(0,0),
                             system_matrix.block(0,1),
                             system_matrix.block(1,0));
+
+  timer.leave_subsection();
+  timer.enter_subsection("GMRES solve");
+
   // Solve the system.
   ReductionControl solver_control(20000, 1.0e-10, 1.0e-6);
   SolverGMRES<BlockVector<double>>::AdditionalData gmres_data(200);
@@ -328,6 +344,8 @@ NavierStokes::solve_time_step(const unsigned int time_step)
   std::cout << "  Solving the linear system" << std::endl;
 
   solver.solve(system_matrix, solution, system_rhs, preconditioner);
+  timer.leave_subsection();
+
   std::cout << "  t = " << time << ", " << solver_control.last_step() << " GMRES iterations"
             << std::endl;
 }
@@ -376,6 +394,8 @@ NavierStokes::solve()
 void
 NavierStokes::output(const unsigned int &time_step) const
 {
+  dealii::TimerOutput::Scope timer_section(timer, "output");
+
   std::cout << "===============================================" << std::endl;
 
   std::vector<std::string> names(dim, "velocity");

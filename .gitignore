@@ -45,3 +45,8 @@
 # Others files & formats
 *.pdf
 *CLAUDE.md
+commands.txt
+
+# Simulation results
+/results/
+*.o[0-9]*

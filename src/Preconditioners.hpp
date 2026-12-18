@@ -203,7 +203,8 @@ namespace Preconditioners
   };
 
 
-  // Yosida preconditioner
+
+  // Approximate Yosida preconditioner
   class ApproxYosidaPreconditioner
   {
   public:

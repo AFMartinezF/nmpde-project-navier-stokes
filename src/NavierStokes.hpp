@@ -141,6 +141,10 @@ public:
   void
   assemble();
 
+  // Time-dependent system assembly.
+  void
+  assemble_time_step(const unsigned int time_step);
+
   // Time step solver.
   void
   solve_time_step(const unsigned int time_step);
@@ -152,11 +156,6 @@ public:
   // Output.
   void
   output(const unsigned int &time_step) const;
-
-  // Compute the error against a given exact solution.
-  double
-  compute_error(const VectorTools::NormType &norm_type,
-                const Function<dim>         &exact_solution) const;
 
 protected:
   // Name of the mesh.
@@ -223,10 +222,10 @@ protected:
   BlockSparsityPattern sparsity_pattern;
 
   // Stiffness matrix.
-  BlockSparseMatrix<double> stiffness_matrix;
+  BlockSparseMatrix<double> const_system_matrix;
 
-  // Mass matrix.
-  BlockSparseMatrix<double> mass_matrix;
+  // Constant right-hand side.
+  BlockVector<double> const_system_rhs;
 
   // Transport matrix.
   BlockSparseMatrix<double> transport_matrix;
@@ -237,14 +236,15 @@ protected:
   // System right-hand side.
   BlockVector<double> system_rhs;
 
-  // Forcing vector.
-  BlockVector<double> forcing_term;
-
   // System solution.
   BlockVector<double> solution;
   
-  // Previous solution.
+  // Previous solutions.
   BlockVector<double> solution_old;
+  BlockVector<double> solution_two_old;
+
+  // Transport interpolated term.
+  BlockVector<double> interpolated_transport;
 
   // pvd recorder
   mutable std::vector<std::pair<double, std::string>> times_and_names;

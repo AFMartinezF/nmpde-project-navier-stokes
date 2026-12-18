@@ -11,7 +11,7 @@ main(int /*argc*/, char * /*argv*/[])
 
   const double T     = 8.0;
   const double dt    = 0.01;
-  const double theta = 1.0;
+  const double theta = 0.5;
 
   class InitialVelocity : public Function<dim>
   {

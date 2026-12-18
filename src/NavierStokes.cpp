@@ -234,6 +234,21 @@ void NavierStokes::select_preconditioner_and_solve(SolverGMRES<BlockVector<doubl
 
     case Preconditioners::Type::aSIMPLE:
     {
+      Preconditioners::ApproxSimplePreconditioner preconditioner;
+
+      preconditioner.initialize(
+          system_matrix.block(0,0),
+          system_matrix.block(0,1),
+          system_matrix.block(1,0));
+
+      solver.solve(system_matrix, solution,
+                   system_rhs, preconditioner);
+
+      break;
+    }
+
+    case Preconditioners::Type::SIMPLE:
+    {
       Preconditioners::SimplePreconditioner preconditioner;
 
       preconditioner.initialize(

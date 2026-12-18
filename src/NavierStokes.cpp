@@ -262,6 +262,40 @@ void NavierStokes::select_preconditioner_and_solve(SolverGMRES<BlockVector<doubl
       break;
     }
 
+    case Preconditioners::Type::Yosida:
+    {
+      Preconditioners::YosidaPreconditioner preconditioner;
+    
+      preconditioner.initialize(
+          system_matrix.block(0,0),
+          system_matrix.block(0,1),
+          system_matrix.block(1,0),
+          mass_matrix.block(0,0),
+          dt);
+      
+      solver.solve(system_matrix, solution,
+                   system_rhs, preconditioner);
+      
+      break;
+    }
+
+    case Preconditioners::Type::aYosida:
+    {
+      Preconditioners::ApproxYosidaPreconditioner preconditioner;
+    
+      preconditioner.initialize(
+          system_matrix.block(0,0),
+          system_matrix.block(0,1),
+          system_matrix.block(1,0),
+          mass_matrix.block(0,0),
+          dt);
+    
+      solver.solve(system_matrix, solution,
+                   system_rhs, preconditioner);
+    
+      break;
+    }
+
     default:
       AssertThrow(false, ExcMessage("Unknown preconditioner."));
   }
@@ -369,7 +403,7 @@ NavierStokes::solve_time_step(const unsigned int time_step)
   SolverGMRES<BlockVector<double>>::AdditionalData gmres_data(200);
   gmres_data.right_preconditioning = true;
   SolverGMRES<BlockVector<double>> solver(solver_control, gmres_data);
-  std::cout << "  Solving the linear system" << std::endl;
+  std::cout << "  Solving the linear system Ayosida" << std::endl;
 
   // Initialize the selected preconditioner and solve.
   select_preconditioner_and_solve(solver);

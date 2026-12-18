@@ -14,7 +14,7 @@ main(int /*argc*/, char * /*argv*/[])
   const double theta = 1.0;
 
   // Select preconditioner.
-  const auto preconditioner_type = Preconditioners::Type::SIMPLE;
+  const auto preconditioner_type = Preconditioners::Type::aYosida;
 
   class InitialVelocity : public Function<dim>
   {

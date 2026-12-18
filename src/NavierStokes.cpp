@@ -1,4 +1,5 @@
 #include "NavierStokes.hpp"
+#include "Preconditioners.hpp"
 
 void
 NavierStokes::setup()
@@ -217,6 +218,40 @@ NavierStokes::assemble()
     }
 }
 
+void NavierStokes::select_preconditioner_and_solve(SolverGMRES<BlockVector<double>> &solver)
+{
+  switch (preconditioner_type)
+  {
+    case Preconditioners::Type::Identity:
+    {
+      PreconditionIdentity preconditioner;
+
+      solver.solve(system_matrix, solution,
+                   system_rhs, preconditioner);
+
+      break;
+    }
+
+    case Preconditioners::Type::aSIMPLE:
+    {
+      Preconditioners::SimplePreconditioner preconditioner;
+
+      preconditioner.initialize(
+          system_matrix.block(0,0),
+          system_matrix.block(0,1),
+          system_matrix.block(1,0));
+
+      solver.solve(system_matrix, solution,
+                   system_rhs, preconditioner);
+
+      break;
+    }
+
+    default:
+      AssertThrow(false, ExcMessage("Unknown preconditioner."));
+  }
+}
+
 void
 NavierStokes::solve_time_step(const unsigned int time_step)
 {
@@ -314,20 +349,17 @@ NavierStokes::solve_time_step(const unsigned int time_step)
       boundary_values, system_matrix, solution, system_rhs, false);
   }
 
-  // Apply SIMPLE preconditioner.
-  SimplePreconditioner preconditioner;
-  preconditioner.initialize(system_matrix.block(0,0),
-                            system_matrix.block(0,1),
-                            system_matrix.block(1,0));
-  // Solve the system.
+  // Initialize GMRES.
   ReductionControl solver_control(20000, 1.0e-10, 1.0e-6);
   SolverGMRES<BlockVector<double>>::AdditionalData gmres_data(200);
   gmres_data.right_preconditioning = true;
   SolverGMRES<BlockVector<double>> solver(solver_control, gmres_data);
-
   std::cout << "  Solving the linear system" << std::endl;
 
-  solver.solve(system_matrix, solution, system_rhs, preconditioner);
+  // Initialize the selected preconditioner and solve.
+  select_preconditioner_and_solve(solver);
+
+  // Print solver statistics.
   std::cout << "  t = " << time << ", " << solver_control.last_step() << " GMRES iterations"
             << std::endl;
 }

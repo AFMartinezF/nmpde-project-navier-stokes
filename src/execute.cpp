@@ -13,6 +13,9 @@ main(int /*argc*/, char * /*argv*/[])
   const double dt    = 0.01;
   const double theta = 1.0;
 
+  // Select preconditioner.
+  const auto preconditioner_type = Preconditioners::Type::aSIMPLE;
+
   class InitialVelocity : public Function<dim>
   {
     public:
@@ -27,7 +30,7 @@ main(int /*argc*/, char * /*argv*/[])
     return Tensor<1, dim>();
    };
 
-  NavierStokes problem(mesh_file_name, r, T, dt, theta, nu, f, u0);
+  NavierStokes problem(mesh_file_name, r, T, dt, theta, nu, f, u0, preconditioner_type);
 
   problem.setup();
   problem.assemble();

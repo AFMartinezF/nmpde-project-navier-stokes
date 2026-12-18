@@ -1,6 +1,8 @@
 #ifndef NAVIER_STOKES_HPP
 #define NAVIER_STOKES_HPP
 
+#include "Preconditioners.hpp"
+
 #include <deal.II/base/quadrature_lib.h>
 #include <deal.II/base/table.h>
 
@@ -78,7 +80,8 @@ public:
                     const double &theta_,
                     const std::function<double(const Point<dim> &)> &nu_,
                     const std::function<Tensor<1, dim>(const Point<dim> &)> &f_,
-                    const Function<dim> &u0_)
+                    const Function<dim> &u0_,
+                    const Preconditioners::Type preconditioner_type_)
     : mesh_file_name(mesh_file_name_)
     , r(r_)
     , T(T_)
@@ -87,66 +90,11 @@ public:
     , nu(nu_)
     , f(f_)
     , u0(u0_)
+    , preconditioner_type(preconditioner_type_)
   {}
 
 
-  // Vibe coded slop preconditioner, hope it works
-  class SimplePreconditioner
-  {
-  public:
-    void initialize(const SparseMatrix<double> &F_,
-                    const SparseMatrix<double> &Bt_,   // block(0,1)
-                    const SparseMatrix<double> &B_)    // block(1,0)
-    {
-      Bt = &Bt_;
-      B  = &B_;
-
-      prec_F.initialize(F_);                 // ILU(0) for F^{-1}
-
-      Dinv.reinit(F_.m());
-      for (unsigned int i = 0; i < F_.m(); ++i)
-        Dinv[i] = 1.0 / F_.diag_element(i);
-
-      // S_hat = -B D^{-1} B^T
-      S_pattern.reinit(B_.m(), B_.m(), 1);   // placeholder, rebuilt by mmult
-      S_pattern.compress();
-      S.reinit(S_pattern);
-      B_.mmult(S, Bt_, Dinv);
-      S *= -1.0;
-      S_direct.initialize(S);                // small pressure system: exact solve
-
-      tmp_u.reinit(F_.m());
-      tmp_p.reinit(B_.m());
-    }
-
-    void vmult(BlockVector<double> &dst, const BlockVector<double> &src) const
-    {
-      // 1. u* = F^{-1} r_u
-      prec_F.vmult(dst.block(0), src.block(0));
-
-      // 2. dp = S_hat^{-1} (r_p - B u*)
-      B->vmult(tmp_p, dst.block(0));
-      tmp_p.sadd(-1.0, src.block(1));
-      S_direct.vmult(dst.block(1), tmp_p);
-
-      // 3. u = u* - D^{-1} B^T dp
-      Bt->vmult(tmp_u, dst.block(1));
-      for (unsigned int i = 0; i < tmp_u.size(); ++i)
-        dst.block(0)[i] -= Dinv[i] * tmp_u[i];
-      }
   
-  private:
-    const SparseMatrix<double> *Bt = nullptr;
-    const SparseMatrix<double> *B  = nullptr;
-  
-    SparseILU<double>    prec_F;
-    Vector<double>       Dinv;
-    SparsityPattern      S_pattern;
-    SparseMatrix<double> S;
-    SparseDirectUMFPACK  S_direct;
-  
-    mutable Vector<double> tmp_u, tmp_p;
-  };
 
   // Initialization.
   void
@@ -174,6 +122,9 @@ public:
   // Calculate force coefficients and write results to CSV.
   void output_forces(const unsigned int time_step) const;
 
+  // Select preconditioner and solve the linear system.
+  void select_preconditioner_and_solve(SolverGMRES<BlockVector<double>> &solver);
+
   // Compute the error against a given exact solution.
   double
   compute_error(const VectorTools::NormType &norm_type,
@@ -198,6 +149,9 @@ protected:
 
   // Initial condition.
   const Function<dim> &u0;
+
+  // Selected preconditioner.
+  const Preconditioners::Type preconditioner_type;
 
   // Inflow boundary function
   class InletVelocity : public Function<dim>

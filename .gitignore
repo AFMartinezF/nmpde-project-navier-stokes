@@ -45,3 +45,6 @@
 # Others files & formats
 *.pdf
 *CLAUDE.md
+
+# Force Image
+*forces.png

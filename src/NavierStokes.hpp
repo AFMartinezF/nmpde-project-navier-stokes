@@ -55,6 +55,21 @@ public:
   // Physical dimension (2D, 3D)
   static constexpr unsigned int dim = 2;
 
+  // Geometry parameters.
+  static constexpr types::boundary_id cylinder_id = 5;
+  static constexpr double D = 0.1;  // Cylinder diameter.
+  static constexpr double H = 0.41; // Channel height.
+
+  // Inlet velocity parameters.
+  static constexpr double Um = 1.5; // Maximum inlet velocity. 
+  static constexpr double U_ref = (2.0 / 3.0) * Um;
+
+  // Reference Reynolds number (constant viscosity).
+  double reference_reynolds() const
+  {
+    return U_ref * D / nu(Point<dim>());
+  }
+
   // Constructor.
   NavierStokes(const std::string  &mesh_file_name_,
                     const unsigned int &r_,
@@ -153,6 +168,12 @@ public:
   void
   output(const unsigned int &time_step) const;
 
+  // Add function to compute forces on the cylinder boundary
+  Tensor<1, dim> compute_forces(const types::boundary_id cylinder_id) const;
+
+  // Calculate force coefficients and write results to CSV.
+  void output_forces(const unsigned int time_step) const;
+
   // Compute the error against a given exact solution.
   double
   compute_error(const VectorTools::NormType &norm_type,
@@ -186,7 +207,6 @@ protected:
 
     double value(const Point<dim> &p, const unsigned int component) const override
     {
-      constexpr double Um = 1.5, H = 0.41;
       if (component == 0)
         return 4.0 * Um * p[1] * (H - p[1]) * sin(M_PI * t / 8) / (H * H);
       return 0.0;
@@ -248,6 +268,7 @@ protected:
 
   // pvd recorder
   mutable std::vector<std::pair<double, std::string>> times_and_names;
+
 };
 
 #endif

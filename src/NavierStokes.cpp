@@ -361,8 +361,8 @@ NavierStokes::solve()
   output(time_step);
   while (time < T - 0.5 * dt)
   {
-    time = time_step * dt;
     ++time_step;
+    time = time_step * dt;
 
     solution_old = solution;
     solve_time_step(time_step);

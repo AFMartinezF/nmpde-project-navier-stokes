@@ -9,3 +9,7 @@ deal_ii_setup_target(NavierStokes)
 add_executable(execute src/execute.cpp)
 target_link_libraries(execute NavierStokes)
 deal_ii_setup_target(execute)
+
+add_executable(benchmark src/benchmark.cpp)
+target_link_libraries(benchmark NavierStokes)
+deal_ii_setup_target(benchmark)

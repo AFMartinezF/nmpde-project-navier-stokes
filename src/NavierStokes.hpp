@@ -1,8 +1,14 @@
 #ifndef NAVIER_STOKES_HPP
 #define NAVIER_STOKES_HPP
 
+#include <deal.II/base/conditional_ostream.h>
+#include <deal.II/base/index_set.h>
+#include <deal.II/base/mpi.h>
 #include <deal.II/base/quadrature_lib.h>
 #include <deal.II/base/table.h>
+#include <deal.II/base/timer.h>
+
+#include <deal.II/distributed/fully_distributed_tria.h>
 
 #include <deal.II/dofs/dof_handler.h>
 #include <deal.II/dofs/dof_renumbering.h>
@@ -16,19 +22,18 @@
 #include <deal.II/grid/grid_generator.h>
 #include <deal.II/grid/grid_in.h>
 #include <deal.II/grid/grid_out.h>
+#include <deal.II/grid/grid_tools.h>
 #include <deal.II/grid/tria.h>
+#include <deal.II/grid/tria_description.h>
 
 #include <deal.II/lac/block_sparsity_pattern.h>
-#include <deal.II/lac/block_sparse_matrix.h>
-#include <deal.II/lac/block_vector.h>
-#include <deal.II/lac/dynamic_sparsity_pattern.h>
-#include <deal.II/lac/precondition.h>
 #include <deal.II/lac/solver_cg.h>
 #include <deal.II/lac/solver_gmres.h>
-#include <deal.II/lac/sparse_matrix.h>
-#include <deal.II/lac/vector.h>
-#include <deal.II/lac/sparse_direct.h>
-#include <deal.II/lac/sparse_ilu.h>
+#include <deal.II/lac/trilinos_block_sparse_matrix.h>
+#include <deal.II/lac/trilinos_parallel_block_vector.h>
+#include <deal.II/lac/trilinos_precondition.h>
+#include <deal.II/lac/trilinos_sparse_matrix.h>
+#include <deal.II/lac/trilinos_vector.h>
 
 #include <deal.II/numerics/data_out.h>
 #include <deal.II/numerics/matrix_tools.h>
@@ -55,20 +60,17 @@ public:
   // Physical dimension (2D, 3D)
   static constexpr unsigned int dim = 2;
 
-  // Geometry parameters.
+  // Geometry parameters
   static constexpr types::boundary_id cylinder_id = 5;
-  static constexpr double D = 0.1;  // Cylinder diameter.
-  static constexpr double H = 0.41; // Channel height.
+  static constexpr double D = 0.1;  // Cylinder diameter
+  static constexpr double H = 0.41; // Channel height
 
-  // Inlet velocity parameters.
-  static constexpr double Um = 1.5; // Maximum inlet velocity. 
+  // Inlet velocity parameters
+  static constexpr double Um    = 1.5; // Maximum inlet velocity
   static constexpr double U_ref = (2.0 / 3.0) * Um;
 
-  // Reference Reynolds number (constant viscosity).
-  double reference_reynolds() const
-  {
-    return U_ref * D / nu(Point<dim>());
-  }
+  // Reference Reynolds number (constant viscosity)
+  double reference_reynolds() const { return U_ref * D / nu(Point<dim>()); }
 
   // Constructor.
   NavierStokes(const std::string  &mesh_file_name_,
@@ -94,58 +96,56 @@ public:
   class SimplePreconditioner
   {
   public:
-    void initialize(const SparseMatrix<double> &F_,
-                    const SparseMatrix<double> &Bt_,   // block(0,1)
-                    const SparseMatrix<double> &B_)    // block(1,0)
+    void initialize(const dealii::TrilinosWrappers::SparseMatrix &F_,
+                    const dealii::TrilinosWrappers::SparseMatrix &Bt_,   // block(0,1)
+                    const dealii::TrilinosWrappers::SparseMatrix &B_)    // block(1,0)
     {
       Bt = &Bt_;
       B  = &B_;
 
       prec_F.initialize(F_);                 // ILU(0) for F^{-1}
 
-      Dinv.reinit(F_.m());
-      for (unsigned int i = 0; i < F_.m(); ++i)
+      const dealii::IndexSet owned_u = F_.locally_owned_range_indices();
+      Dinv.reinit(owned_u, F_.get_mpi_communicator());
+      for (const dealii::types::global_dof_index i : owned_u)
         Dinv[i] = 1.0 / F_.diag_element(i);
+      Dinv.compress(dealii::VectorOperation::insert);
 
-      // S_hat = -B D^{-1} B^T
-      S_pattern.reinit(B_.m(), B_.m(), 1);   // placeholder, rebuilt by mmult
-      S_pattern.compress();
-      S.reinit(S_pattern);
+      // S = B D^{-1} B^T
       B_.mmult(S, Bt_, Dinv);
-      S *= -1.0;
-      S_direct.initialize(S);                // small pressure system: exact solve
+      prec_S.initialize(S);
 
-      tmp_u.reinit(F_.m());
-      tmp_p.reinit(B_.m());
+      tmp_u.reinit(owned_u, F_.get_mpi_communicator());
+      tmp_p.reinit(B_.locally_owned_range_indices(), B_.get_mpi_communicator());
     }
 
-    void vmult(BlockVector<double> &dst, const BlockVector<double> &src) const
+    void vmult(dealii::TrilinosWrappers::MPI::BlockVector &dst,
+               const dealii::TrilinosWrappers::MPI::BlockVector &src) const
     {
       // 1. u* = F^{-1} r_u
       prec_F.vmult(dst.block(0), src.block(0));
 
-      // 2. dp = S_hat^{-1} (r_p - B u*)
+      // 2. dp = S^{-1} (B u* - r_p)
       B->vmult(tmp_p, dst.block(0));
-      tmp_p.sadd(-1.0, src.block(1));
-      S_direct.vmult(dst.block(1), tmp_p);
+      tmp_p -= src.block(1);
+      prec_S.vmult(dst.block(1), tmp_p);
 
       // 3. u = u* - D^{-1} B^T dp
       Bt->vmult(tmp_u, dst.block(1));
-      for (unsigned int i = 0; i < tmp_u.size(); ++i)
-        dst.block(0)[i] -= Dinv[i] * tmp_u[i];
-      }
+      tmp_u.scale(Dinv);
+      dst.block(0) -= tmp_u;
+    }
   
   private:
-    const SparseMatrix<double> *Bt = nullptr;
-    const SparseMatrix<double> *B  = nullptr;
-  
-    SparseILU<double>    prec_F;
-    Vector<double>       Dinv;
-    SparsityPattern      S_pattern;
-    SparseMatrix<double> S;
-    SparseDirectUMFPACK  S_direct;
-  
-    mutable Vector<double> tmp_u, tmp_p;
+    const dealii::TrilinosWrappers::SparseMatrix *Bt = nullptr;
+    const dealii::TrilinosWrappers::SparseMatrix *B  = nullptr;
+
+    dealii::TrilinosWrappers::PreconditionILU prec_F;
+    dealii::TrilinosWrappers::MPI::Vector     Dinv;
+    dealii::TrilinosWrappers::SparseMatrix    S;
+    dealii::TrilinosWrappers::PreconditionAMG prec_S;
+
+    mutable dealii::TrilinosWrappers::MPI::Vector tmp_u, tmp_p;
   };
 
   // Initialization.
@@ -172,16 +172,25 @@ public:
   void
   output(const unsigned int &time_step) const;
 
-  // Add function to compute forces on the cylinder boundary
+  // Compute the forces on the cylinder boundary
   Tensor<1, dim> compute_forces(const types::boundary_id cylinder_id) const;
 
-  // Calculate force coefficients and write results to CSV.
+  // Compute the force coefficients and write them to a CSV file
   void output_forces(const unsigned int time_step) const;
 
   // Compute the error against a given exact solution.
   double
+  compute_error(const VectorTools::NormType &norm_type,
+                const Function<dim>         &exact_solution) const;
 
 protected:
+  dealii::ConditionalOStream pcout{
+    std::cout, dealii::Utilities::MPI::this_mpi_process(MPI_COMM_WORLD) == 0};
+
+  // Measures the wall time of each section, prints a summary table when the program ends
+  mutable dealii::TimerOutput timer{MPI_COMM_WORLD, pcout, dealii::TimerOutput::summary,
+                                    dealii::TimerOutput::wall_times};
+
   // Name of the mesh.
   const std::string mesh_file_name;
 
@@ -218,7 +227,7 @@ protected:
   };
 
   // Triangulation.
-  Triangulation<dim> mesh;
+  dealii::parallel::fullydistributed::Triangulation<dim> mesh{MPI_COMM_WORLD};
 
   // Velocity finite element space.
   std::unique_ptr<FiniteElement<dim>> fe_vel;
@@ -241,37 +250,36 @@ protected:
   // DoF per block.
   std::vector<types::global_dof_index> dofs_per_block;
 
+  std::vector<dealii::IndexSet> block_owned_dofs;
+  std::vector<dealii::IndexSet> block_relevant_dofs;
+
   // Sparsity pattern.
-  BlockSparsityPattern sparsity_pattern;
+  dealii::TrilinosWrappers::BlockSparsityPattern sparsity_pattern;
 
-  // Stiffness matrix.
-  BlockSparseMatrix<double> const_system_matrix;
+  // Time independent part of the system matrix (mass and stiffness terms).
+  dealii::TrilinosWrappers::BlockSparseMatrix const_system_matrix;
 
-  // Constant right-hand side.
-  BlockVector<double> const_system_rhs;
+  // Time independent part of the right-hand side (forcing term).
+  dealii::TrilinosWrappers::MPI::BlockVector const_system_rhs;
 
   // Transport matrix.
-  BlockSparseMatrix<double> transport_matrix;
+  dealii::TrilinosWrappers::BlockSparseMatrix transport_matrix;
 
   // System matrix.
-  BlockSparseMatrix<double> system_matrix;
+  dealii::TrilinosWrappers::BlockSparseMatrix system_matrix;
 
   // System right-hand side.
-  BlockVector<double> system_rhs;
+  dealii::TrilinosWrappers::MPI::BlockVector system_rhs;
 
   // System solution.
-  BlockVector<double> solution;
+  dealii::TrilinosWrappers::MPI::BlockVector solution;
   
   // Previous solutions.
-  BlockVector<double> solution_old;
-  BlockVector<double> solution_two_old;
-
-  // Transport interpolated term.
-  BlockVector<double> interpolated_transport;
+  dealii::TrilinosWrappers::MPI::BlockVector solution_old;
+  dealii::TrilinosWrappers::MPI::BlockVector solution_two_old;
 
   // pvd recorder
   mutable std::vector<std::pair<double, std::string>> times_and_names;
-
 };
 
 #endif

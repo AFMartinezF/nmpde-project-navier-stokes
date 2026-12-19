@@ -1,3 +1,4 @@
+
 # Navier Stokes Project (#3)
 ## Organizing the source code
 Please place all your sources into the `src` folder.
@@ -47,6 +48,12 @@ On Ubuntu:
 
 ```bash
 sudo apt install gmsh
+```
+
+### Make the script executable
+
+```bash
+chmod +x mesh_gen/generate_mesh.sh
 ```
 
 ### Generate 3D meshes

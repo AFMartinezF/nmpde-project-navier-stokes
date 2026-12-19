@@ -1,11 +1,7 @@
-
 #!/bin/bash
 
 # Usage:
 # ./generate_mesh.sh <dimension> <lc_coarse_1> <lc_fine_1> [...]
-
-GEO_FILE="mesh_gen/geometry.geo"
-MESH_DIR="mesh"
 
 if [ "$#" -lt 3 ] || (( ($# - 1) % 2 != 0 )); then
     echo "Usage: $0 <2|3> <lc_coarse_1> <lc_fine_1> [...]"
@@ -15,10 +11,17 @@ fi
 DIM=$1
 shift
 
-if [[ "$DIM" != "2" && "$DIM" != "3" ]]; then
-    echo "Error: Dimension must be 2 or 3."
-    exit 1
-fi
+# Select geometry file based on dimension
+case "$DIM" in
+    2) GEO_FILE="mesh_gen/2d.geo" ;;
+    3) GEO_FILE="mesh_gen/3d.geo" ;;
+    *)
+        echo "Error: Dimension must be 2 or 3."
+        exit 1
+        ;;
+esac
+
+MESH_DIR="mesh"
 
 if [ ! -f "$GEO_FILE" ]; then
     echo "Error: Geometry file not found: $GEO_FILE"

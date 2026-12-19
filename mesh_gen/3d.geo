@@ -2,7 +2,7 @@
 // =====================================================
 // 3D rectangular domain with cylindrical through-hole
 // Dimensions: 220 x 41 x 41
-// Cylinder center: (20, 20)
+// Cylinder center: (50, 50)
 // Cylinder radius: 5
 // =====================================================
 
@@ -44,11 +44,11 @@ Line(6) = {10, 1};
 // 2. Circular hole
 // -----------------------------------------------------
 
-Point(5) = {20, 20, 0, lc_fine};
-Point(6) = {20, 15, 0, lc_fine};
-Point(7) = {25, 20, 0, lc_fine};
-Point(8) = {20, 25, 0, lc_fine};
-Point(9) = {15, 20, 0, lc_fine};
+Point(5) = {50, 20, 0, lc_fine};
+Point(6) = {50, 15, 0, lc_fine};
+Point(7) = {55, 20, 0, lc_fine};
+Point(8) = {50, 25, 0, lc_fine};
+Point(9) = {45, 20, 0, lc_fine};
 
 Circle(14) = {6, 5, 7};
 Circle(15) = {7, 5, 8};

@@ -135,19 +135,17 @@ NavierStokes::setup()
     sparsity_pattern.compress();
 
     pcout << "  Initializing the system matrix" << std::endl;
-    stiffness_matrix.reinit(sparsity_pattern);
-    mass_matrix.reinit(sparsity_pattern);
+    const_system_matrix.reinit(sparsity_pattern);
     transport_matrix.reinit(sparsity_pattern);
     system_matrix.reinit(sparsity_pattern);
 
     pcout << "  Initializing the system right-hand side" << std::endl;
     system_rhs.reinit(block_owned_dofs, MPI_COMM_WORLD);
-    pcout << "  Initializing the solution vector" << std::endl;
+    const_system_rhs.reinit(block_owned_dofs, MPI_COMM_WORLD);
+    pcout << "  Initializing the solution vectors" << std::endl;
     solution.reinit(block_owned_dofs, MPI_COMM_WORLD);
-    solution_old.reinit(block_owned_dofs, block_relevant_dofs, MPI_COMM_WORLD);
-    pcout << "  Initializing the forcing term vector" << std::endl;
-    forcing_term.reinit(block_owned_dofs, MPI_COMM_WORLD);
-
+    solution_old.reinit(block_owned_dofs, MPI_COMM_WORLD);
+    solution_two_old.reinit(block_owned_dofs, MPI_COMM_WORLD);
   }
 }
 
@@ -159,7 +157,7 @@ NavierStokes::assemble()
 
   pcout << "===============================================" << std::endl;
 
-  pcout << "  Assembling the stiffness, mass and forcing" << std::endl;
+  pcout << "  Assembling the constant part of the system matrix and right-hand side" << std::endl;
 
   // Number of local DoFs for each element.
   const unsigned int dofs_per_cell = fe->dofs_per_cell;
@@ -176,16 +174,14 @@ NavierStokes::assemble()
   const FEValuesExtractors::Scalar pressure(dim);
 
   // Local matrix and vector.
-  FullMatrix<double> cell_stiffness(dofs_per_cell, dofs_per_cell);
-  FullMatrix<double> cell_mass(dofs_per_cell, dofs_per_cell);
-  Vector<double>     cell_forcing(dofs_per_cell);
+  FullMatrix<double> cell_matrix(dofs_per_cell, dofs_per_cell);
+  Vector<double>     cell_rhs(dofs_per_cell);
 
   std::vector<types::global_dof_index> dof_indices(dofs_per_cell);
 
   // Reset the global matrix and vector, just in case.
-  stiffness_matrix = 0.0;
-  mass_matrix      = 0.0;
-  forcing_term     = 0.0;
+  const_system_matrix = 0.0;
+  const_system_rhs    = 0.0;
 
   // Assemble the time independent component of the system matrix
   for (const auto &cell : dof_handler.active_cell_iterators())
@@ -194,9 +190,8 @@ NavierStokes::assemble()
 
       fe_values.reinit(cell);
 
-      cell_stiffness = 0.0;
-      cell_mass      = 0.0;
-      cell_forcing   = 0.0;
+      cell_matrix = 0.0;
+      cell_rhs    = 0.0;
 
       for (unsigned int q = 0; q < n_q; ++q)
         {
@@ -217,36 +212,38 @@ NavierStokes::assemble()
                   const Tensor<1, dim> u      = fe_values[velocity].value(j, q);
                   const double         p_j    = fe_values[pressure].value(j, q);
 
-                  cell_stiffness(i, j) += (nu_loc * scalar_product(grad_u, grad_v)
-                                       - p_j * div_v
-                                       - q_i * div_u)
-                                       * fe_values.JxW(q);
+                  // Stiffness matrix term
+                  cell_matrix(i, j) += (theta * nu_loc * scalar_product(grad_u, grad_v) -
+                                           p_j * div_v -
+                                           q_i * div_u) *
+                                           fe_values.JxW(q);
 
-                  cell_mass(i, j)      += scalar_product(u, v) * fe_values.JxW(q);
+                  // Mass matrix term
+                  cell_matrix(i, j) += (1.0 / dt) *
+                                      scalar_product(u, v) *
+                                      fe_values.JxW(q);
                 }
 
-              cell_forcing(i) += scalar_product(f_loc, v) * fe_values.JxW(q);
+              // Forcing term
+              cell_rhs(i) += theta * scalar_product(f_loc, v) * fe_values.JxW(q);
             }
         }
 
       cell->get_dof_indices(dof_indices);
 
-      stiffness_matrix.add(dof_indices, cell_stiffness);
-      mass_matrix.add(dof_indices, cell_mass);
-      forcing_term.add(dof_indices, cell_forcing);
+      const_system_matrix.add(dof_indices, cell_matrix);
+      const_system_rhs.add(dof_indices, cell_rhs);
     }
 
-  stiffness_matrix.compress(dealii::VectorOperation::add);
-  mass_matrix.compress(dealii::VectorOperation::add);
-  forcing_term.compress(dealii::VectorOperation::add);
+  const_system_matrix.compress(dealii::VectorOperation::add);
+  const_system_rhs.compress(dealii::VectorOperation::add);
 }
 
 void
-NavierStokes::solve_time_step(const unsigned int time_step)
+NavierStokes::assemble_time_step(const unsigned int time_step)
 {
   timer.enter_subsection("assemble transport");
 
-  // Assemble transport matrix.
   const unsigned int dofs_per_cell = fe->dofs_per_cell;
 
   // Number of quadrature points for each element.
@@ -260,94 +257,133 @@ NavierStokes::solve_time_step(const unsigned int time_step)
   const FEValuesExtractors::Vector velocity(0);
 
   FullMatrix<double> cell_transport(dofs_per_cell, dofs_per_cell);
+  Vector<double> cell_rhs(dofs_per_cell);
 
   std::vector<types::global_dof_index> dof_indices(dofs_per_cell);
 
+  // Extrapolated velocity 2 u^n - u^(n-1), used to linearize the transport term
+  dealii::TrilinosWrappers::MPI::BlockVector interpolated_transport(block_owned_dofs,
+                                                                    MPI_COMM_WORLD);
+  interpolated_transport = solution_old;
+  interpolated_transport *= 2.0;
+  interpolated_transport.add(-1.0, solution_two_old);
+
+  // Ghosted copies, needed to evaluate the vectors on the cells at the process boundaries
+  dealii::TrilinosWrappers::MPI::BlockVector solution_old_ghosted(block_owned_dofs,
+                                                                  block_relevant_dofs,
+                                                                  MPI_COMM_WORLD);
+  dealii::TrilinosWrappers::MPI::BlockVector interpolated_ghosted(block_owned_dofs,
+                                                                  block_relevant_dofs,
+                                                                  MPI_COMM_WORLD);
+  solution_old_ghosted = solution_old;
+  interpolated_ghosted = interpolated_transport;
+
   // Old velocity at the quadrature points of the current cell.
   std::vector<Tensor<1, dim>> w_values(n_q);
-  std::vector<double> w_div_values(n_q);
+  std::vector<Tensor<2, dim>> w_grad_values(n_q);
+
+  // Interpolated velocity at the quadrature points of the current cell.
+  std::vector<Tensor<1, dim>> z_values(n_q);
 
   transport_matrix = 0.0;
-  cell_transport   = 0.0;
+  system_rhs       = 0.0;
 
+  // Compute the Transport matrix and the time-dependent RHS components.
   for (const auto &cell : dof_handler.active_cell_iterators())
     {
       if (!cell->is_locally_owned()) continue;
 
       fe_values.reinit(cell);
       cell_transport = 0.0;
+      cell_rhs       = 0.0;
 
-      fe_values[velocity].get_function_values(solution_old, w_values);
-      fe_values[velocity].get_function_divergences(solution_old, w_div_values);
+      fe_values[velocity].get_function_values(solution_old_ghosted, w_values);
+      fe_values[velocity].get_function_gradients(solution_old_ghosted, w_grad_values);
+      fe_values[velocity].get_function_values(interpolated_ghosted, z_values);
 
       for (unsigned int q = 0; q < n_q; ++q)
         {
-          const Tensor<1, dim> &w = w_values[q];
-          const double w_div      = w_div_values[q];
+          const double         nu_loc    = nu(fe_values.quadrature_point(q));
+          const Tensor<1, dim> f_old_loc = f(fe_values.quadrature_point(q));
+
+          const Tensor<1, dim> &w      = w_values[q];
+          const Tensor<2, dim> &w_grad = w_grad_values[q];
+          const Tensor<1, dim> &z      = z_values[q];
 
           for (unsigned int i = 0; i < dofs_per_cell; ++i)
             {
-              const Tensor<1, dim> v = fe_values[velocity].value(i, q);
+              const Tensor<1, dim> v      = fe_values[velocity].value(i, q);
+              const Tensor<2, dim> grad_v = fe_values[velocity].gradient(i, q);
 
               for (unsigned int j = 0; j < dofs_per_cell; ++j)
                 {
-                  const Tensor<1, dim> u      = fe_values[velocity].value(j, q);
                   const Tensor<2, dim> grad_u = fe_values[velocity].gradient(j, q);
 
-                  cell_transport(i, j) += scalar_product(grad_u * w, v) * fe_values.JxW(q);
-                  //cell_transport(i, j) += 0.5 * w_div * scalar_product(v, u) * fe_values.JxW(q);
+                  // Transport matrix.
+                  cell_transport(i, j) += theta * scalar_product(grad_u * z, v) * fe_values.JxW(q);
                 }
+
+              // Old forcing term.
+              cell_rhs(i) += (1 - theta) * f_old_loc * v * fe_values.JxW(q);
+
+              // Mass rhs term.
+              cell_rhs(i) += (1.0 / dt) * v * w * fe_values.JxW(q);
+
+              // Diffusion rhs term.
+              cell_rhs(i) -= (1 - theta) * nu_loc * scalar_product(w_grad, grad_v) *
+                             fe_values.JxW(q);
+
+              // Transport rhs term.
+              cell_rhs(i) -= (1 - theta) * scalar_product(w_grad * w, v) * fe_values.JxW(q);
             }
         }
 
       cell->get_dof_indices(dof_indices);
 
       transport_matrix.add(dof_indices, cell_transport);
+      system_rhs.add(dof_indices, cell_rhs);
     }
 
   transport_matrix.compress(dealii::VectorOperation::add);
+  system_rhs.compress(dealii::VectorOperation::add);
 
   timer.leave_subsection();
   timer.enter_subsection("build system and BCs");
 
-  // Build LHS (M/dt + theta * (A + C)).
-  system_matrix.copy_from(mass_matrix);
-  system_matrix *= 1.0 / dt;
-  system_matrix.add(theta, stiffness_matrix);
-  system_matrix.add(theta, transport_matrix);
+  // Build the LHS (M/dt + theta * (A + C)).
+  system_matrix.copy_from(const_system_matrix);
+  system_matrix.add(1, transport_matrix);
 
   // Build RHS ((M/dt - (1-theta) (A + C)) u_old + F).
-  dealii::TrilinosWrappers::MPI::BlockVector tmp(block_owned_dofs, MPI_COMM_WORLD);
-  system_rhs = forcing_term;
-  mass_matrix.vmult(tmp, solution);
-  system_rhs.add(1.0 / dt, tmp);
-  stiffness_matrix.vmult(tmp, solution);
-  system_rhs.add(-(1.0 - theta), tmp);
-  transport_matrix.vmult(tmp, solution);
-  system_rhs.add(-(1.0 - theta), tmp);
+  system_rhs.add(1, const_system_rhs);
 
-  // Boundary conditions.
-  {
-    InletVelocity inlet(time_step * dt);
-    Functions::ZeroFunction<dim> zero(dim+1);
+  // Apply boundary conditions.
+  InletVelocity inlet(time_step * dt);
+  Functions::ZeroFunction<dim> zero(dim+1);
 
-    std::map<types::boundary_id, const Function<dim> *> boundary_functions;
-    boundary_functions[1] = &inlet;
-    boundary_functions[3] = &zero;
-    boundary_functions[4] = &zero;
-    boundary_functions[5] = &zero;
+  std::map<types::boundary_id, const Function<dim> *> boundary_functions;
+  boundary_functions[1] = &inlet;
+  boundary_functions[3] = &zero;
+  boundary_functions[4] = &zero;
+  boundary_functions[5] = &zero;
 
-    std::map<types::global_dof_index, double> boundary_values;
-    VectorTools::interpolate_boundary_values(dof_handler,
-                                             boundary_functions,
-                                             boundary_values,
-                                             fe->component_mask(velocity));
+  std::map<types::global_dof_index, double> boundary_values;
+  VectorTools::interpolate_boundary_values(dof_handler,
+                                           boundary_functions,
+                                           boundary_values,
+                                           fe->component_mask(velocity));
 
-    MatrixTools::apply_boundary_values(
-      boundary_values, system_matrix, solution, system_rhs, false);
-  }
+  MatrixTools::apply_boundary_values(
+    boundary_values, system_matrix, solution, system_rhs, false);
 
   timer.leave_subsection();
+}
+
+void
+NavierStokes::solve_time_step(const unsigned int time_step)
+{
+  assemble_time_step(time_step);
+
   timer.enter_subsection("preconditioner setup");
 
   // Apply SIMPLE preconditioner.
@@ -360,7 +396,7 @@ NavierStokes::solve_time_step(const unsigned int time_step)
   timer.enter_subsection("GMRES solve");
 
   // Solve the system.
-  ReductionControl solver_control(20000, 1.0e-10, 1.0e-6);
+  ReductionControl solver_control(20000, 1.0e-10, 1.0e-10);
   SolverGMRES<dealii::TrilinosWrappers::MPI::BlockVector>::AdditionalData gmres_data(200);
   gmres_data.right_preconditioning = true;
   SolverGMRES<dealii::TrilinosWrappers::MPI::BlockVector> solver(solver_control, gmres_data);
@@ -374,46 +410,165 @@ NavierStokes::solve_time_step(const unsigned int time_step)
         << std::endl;
 }
 
+// Function for computing forces on the cylinder boundary
+Tensor<1, NavierStokes::dim>
+NavierStokes::compute_forces(const types::boundary_id cylinder_id) const
+{
+  // Initialize total force to zero.
+  Tensor<1, dim> forces;
+
+  // Number of quadrature points per face.
+  const unsigned int n_q = quadrature_boundary->size();
+
+  // Evaluate finite element quantities on boundary faces.
+  FEFaceValues<dim> fe_face_values(
+    *fe,
+    *quadrature_boundary,
+    update_values |
+    update_gradients |
+    update_quadrature_points |
+    update_normal_vectors |
+    update_JxW_values);
+
+  // Extract velocity and pressure components.
+  const FEValuesExtractors::Vector velocity(0);
+  const FEValuesExtractors::Scalar pressure(dim);
+
+  // Ghosted copy of the solution, needed to evaluate it on the cells at the process boundaries
+  dealii::TrilinosWrappers::MPI::BlockVector solution_ghosted(block_owned_dofs,
+                                                              block_relevant_dofs,
+                                                              MPI_COMM_WORLD);
+  solution_ghosted = solution;
+
+  // Storage for velocity gradients and pressure.
+  std::vector<Tensor<2, dim>> grad_u(n_q);
+  std::vector<double> p(n_q);
+
+  unsigned int cylinder_faces = 0;
+
+  // Loop over the cells owned by this process, each cell is owned by exactly one process.
+  for (const auto &cell : dof_handler.active_cell_iterators())
+  {
+    if (!cell->is_locally_owned()) continue;
+
+    // Loop over all faces of the current cell.
+    for (unsigned int face = 0; face < cell->n_faces(); ++face)
+    {
+      // Only consider faces belonging to the cylinder.
+      if (cell->face(face)->at_boundary() &&
+          cell->face(face)->boundary_id() == cylinder_id)
+      {
+        ++cylinder_faces;
+
+        fe_face_values.reinit(cell, face);
+
+        // Evaluate velocity gradients and pressure.
+        fe_face_values[velocity].get_function_gradients(solution_ghosted, grad_u);
+        fe_face_values[pressure].get_function_values(solution_ghosted, p);
+
+        // Integrate over the current face.
+        for (unsigned int q = 0; q < n_q; ++q)
+        {
+          // Outward normal of the fluid domain.
+          const Tensor<1, dim> normal = fe_face_values.normal_vector(q);
+
+          // Local viscosity.
+          const double nu_loc = nu(fe_face_values.quadrature_point(q));
+
+          // Pressure contribution.
+          const Tensor<1, dim> pressure_force = p[q] * normal;
+
+          // Viscous contribution.
+          const Tensor<1, dim> viscous_force =
+            -nu_loc * (grad_u[q] + transpose(grad_u[q])) * normal;
+
+          // Add contribution to the total force.
+          forces += (pressure_force + viscous_force) * fe_face_values.JxW(q);
+        }
+      }
+    }
+  }
+
+  // Add the contributions of all the processes
+  forces         = Utilities::MPI::sum(forces, MPI_COMM_WORLD);
+  cylinder_faces = Utilities::MPI::sum(cylinder_faces, MPI_COMM_WORLD);
+
+  AssertThrow(cylinder_faces > 0, ExcMessage("Cylinder boundary ID not found."));
+
+  return forces;
+}
+
+void
+NavierStokes::output_forces(const unsigned int time_step) const
+{
+  dealii::TimerOutput::Scope timer_section(timer, "forces");
+
+  // Calculate the reference Reynolds number.
+  const double Re_ref = reference_reynolds();
+
+  // Calculate drag and lift forces, all the processes take part in the computation.
+  const Tensor<1, dim> forces = compute_forces(cylinder_id);
+
+  const double FD = forces[0];
+  const double FL = forces[1];
+
+  // Calculate drag and lift coefficients.
+  const double CD = FD / (U_ref * U_ref * D);
+  const double CL = FL / (U_ref * U_ref * D);
+
+  // Only the process 0 writes the file
+  if (dealii::Utilities::MPI::this_mpi_process(MPI_COMM_WORLD) == 0){
+    // Create a new CSV file on the first time step, append results on subsequent time steps.
+    std::ofstream force_file("forces.csv", time_step == 1 ? std::ios::trunc : std::ios::app);
+
+    AssertThrow(force_file.is_open(), ExcMessage("Could not open forces.csv"));
+
+    force_file << std::setprecision(12);
+
+    // Write column names only once.
+    if (time_step == 1)
+      force_file << "time,Re_ref,FD,FL,CD_project,CL_project\n";
+
+    // Write results.
+    force_file << time << "," << Re_ref << "," << FD << "," << FL << "," << CD << ","
+               << CL << "\n";
+  }
+
+  // Print results to terminal.
+  pcout << "  CD = " << CD << ", CL = " << CL << std::endl;
+}
+
 void
 NavierStokes::solve()
 {
   pcout << "===============================================" << std::endl;
 
-  // PreconditionIdentity preconditioner;
-
-  // PreconditionJacobi preconditioner;
-  // preconditioner.initialize(system_matrix);
-
-  // PreconditionSOR preconditioner;
-  // preconditioner.initialize(
-  //   system_matrix,
-  //   PreconditionSOR<SparseMatrix<double>>::AdditionalData(1.0));
-
-  //PreconditionSSOR preconditioner;
-  //preconditioner.initialize(
-  //  system_matrix, PreconditionSSOR<SparseMatrix<double>>::AdditionalData(1.0));
-  
   // Set up the initial condition.
   VectorTools::interpolate(dof_handler, u0, solution);
 
   time                            = 0.0;
   unsigned int time_step          = 0;
   const unsigned int output_every = 10;
-  
+
   output(time_step);
+
+  solution_old = solution;
+
   while (time < T - 0.5 * dt)
   {
     ++time_step;
     time = time_step * dt;
 
-    solution_old = solution;
+    solution_two_old = solution_old;
+    solution_old     = solution;
     solve_time_step(time_step);
+
+    output_forces(time_step);
 
     if (time_step % output_every == 0)
       output(time_step);
   }
 }
-
 
 void
 NavierStokes::output(const unsigned int &time_step) const
@@ -454,29 +609,3 @@ NavierStokes::output(const unsigned int &time_step) const
 
   pcout << "Output written to " << pvtu_name << std::endl;
 }
-
-/*
-double
-DiffusionReaction::compute_error(const VectorTools::NormType &norm_type,
-                                 const Function<dim> &exact_solution) const
-{
-  const QGaussSimplex<dim> quadrature_error(r + 2);
-
-  FE_SimplexP<dim> fe_linear(1);
-  MappingFE        mapping(fe_linear);
-
-  Vector<double> error_per_cell(mesh.n_active_cells());
-  VectorTools::integrate_difference(mapping,
-                                    dof_handler,
-                                    solution,
-                                    exact_solution,
-                                    error_per_cell,
-                                    quadrature_error,
-                                    norm_type);
-
-  const double error =
-    VectorTools::compute_global_error(mesh, error_per_cell, norm_type);
-
-  return error;
-}
-  */

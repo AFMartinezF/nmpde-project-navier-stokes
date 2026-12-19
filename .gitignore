@@ -50,3 +50,10 @@ commands.txt
 # Simulation results
 /results/
 *.o[0-9]*
+
+# Force Image
+*forces.png
+
+#Meshes
+mesh/*.msh
+mesh/*.msh2

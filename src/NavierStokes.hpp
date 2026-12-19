@@ -1,9 +1,14 @@
 #ifndef NAVIER_STOKES_HPP
 #define NAVIER_STOKES_HPP
 
+#include <deal.II/base/conditional_ostream.h>
+#include <deal.II/base/index_set.h>
+#include <deal.II/base/mpi.h>
 #include <deal.II/base/quadrature_lib.h>
 #include <deal.II/base/table.h>
 #include <deal.II/base/timer.h>
+
+#include <deal.II/distributed/fully_distributed_tria.h>
 
 #include <deal.II/dofs/dof_handler.h>
 #include <deal.II/dofs/dof_renumbering.h>
@@ -17,19 +22,18 @@
 #include <deal.II/grid/grid_generator.h>
 #include <deal.II/grid/grid_in.h>
 #include <deal.II/grid/grid_out.h>
+#include <deal.II/grid/grid_tools.h>
 #include <deal.II/grid/tria.h>
+#include <deal.II/grid/tria_description.h>
 
 #include <deal.II/lac/block_sparsity_pattern.h>
-#include <deal.II/lac/block_sparse_matrix.h>
-#include <deal.II/lac/block_vector.h>
-#include <deal.II/lac/dynamic_sparsity_pattern.h>
-#include <deal.II/lac/precondition.h>
 #include <deal.II/lac/solver_cg.h>
 #include <deal.II/lac/solver_gmres.h>
-#include <deal.II/lac/sparse_matrix.h>
-#include <deal.II/lac/vector.h>
-#include <deal.II/lac/sparse_direct.h>
-#include <deal.II/lac/sparse_ilu.h>
+#include <deal.II/lac/trilinos_block_sparse_matrix.h>
+#include <deal.II/lac/trilinos_parallel_block_vector.h>
+#include <deal.II/lac/trilinos_precondition.h>
+#include <deal.II/lac/trilinos_sparse_matrix.h>
+#include <deal.II/lac/trilinos_vector.h>
 
 #include <deal.II/numerics/data_out.h>
 #include <deal.II/numerics/matrix_tools.h>
@@ -80,58 +84,56 @@ public:
   class SimplePreconditioner
   {
   public:
-    void initialize(const SparseMatrix<double> &F_,
-                    const SparseMatrix<double> &Bt_,   // block(0,1)
-                    const SparseMatrix<double> &B_)    // block(1,0)
+    void initialize(const dealii::TrilinosWrappers::SparseMatrix &F_,
+                    const dealii::TrilinosWrappers::SparseMatrix &Bt_,   // block(0,1)
+                    const dealii::TrilinosWrappers::SparseMatrix &B_)    // block(1,0)
     {
       Bt = &Bt_;
       B  = &B_;
 
       prec_F.initialize(F_);                 // ILU(0) for F^{-1}
 
-      Dinv.reinit(F_.m());
-      for (unsigned int i = 0; i < F_.m(); ++i)
+      const dealii::IndexSet owned_u = F_.locally_owned_range_indices();
+      Dinv.reinit(owned_u, F_.get_mpi_communicator());
+      for (const dealii::types::global_dof_index i : owned_u)
         Dinv[i] = 1.0 / F_.diag_element(i);
+      Dinv.compress(dealii::VectorOperation::insert);
 
-      // S_hat = -B D^{-1} B^T
-      S_pattern.reinit(B_.m(), B_.m(), 1);   // placeholder, rebuilt by mmult
-      S_pattern.compress();
-      S.reinit(S_pattern);
+      // S = B D^{-1} B^T
       B_.mmult(S, Bt_, Dinv);
-      S *= -1.0;
-      S_direct.initialize(S);                // small pressure system: exact solve
+      prec_S.initialize(S);
 
-      tmp_u.reinit(F_.m());
-      tmp_p.reinit(B_.m());
+      tmp_u.reinit(owned_u, F_.get_mpi_communicator());
+      tmp_p.reinit(B_.locally_owned_range_indices(), B_.get_mpi_communicator());
     }
 
-    void vmult(BlockVector<double> &dst, const BlockVector<double> &src) const
+    void vmult(dealii::TrilinosWrappers::MPI::BlockVector &dst,
+               const dealii::TrilinosWrappers::MPI::BlockVector &src) const
     {
       // 1. u* = F^{-1} r_u
       prec_F.vmult(dst.block(0), src.block(0));
 
-      // 2. dp = S_hat^{-1} (r_p - B u*)
+      // 2. dp = S^{-1} (B u* - r_p)
       B->vmult(tmp_p, dst.block(0));
-      tmp_p.sadd(-1.0, src.block(1));
-      S_direct.vmult(dst.block(1), tmp_p);
+      tmp_p -= src.block(1);
+      prec_S.vmult(dst.block(1), tmp_p);
 
       // 3. u = u* - D^{-1} B^T dp
       Bt->vmult(tmp_u, dst.block(1));
-      for (unsigned int i = 0; i < tmp_u.size(); ++i)
-        dst.block(0)[i] -= Dinv[i] * tmp_u[i];
-      }
+      tmp_u.scale(Dinv);
+      dst.block(0) -= tmp_u;
+    }
   
   private:
-    const SparseMatrix<double> *Bt = nullptr;
-    const SparseMatrix<double> *B  = nullptr;
-  
-    SparseILU<double>    prec_F;
-    Vector<double>       Dinv;
-    SparsityPattern      S_pattern;
-    SparseMatrix<double> S;
-    SparseDirectUMFPACK  S_direct;
-  
-    mutable Vector<double> tmp_u, tmp_p;
+    const dealii::TrilinosWrappers::SparseMatrix *Bt = nullptr;
+    const dealii::TrilinosWrappers::SparseMatrix *B  = nullptr;
+
+    dealii::TrilinosWrappers::PreconditionILU prec_F;
+    dealii::TrilinosWrappers::MPI::Vector     Dinv;
+    dealii::TrilinosWrappers::SparseMatrix    S;
+    dealii::TrilinosWrappers::PreconditionAMG prec_S;
+
+    mutable dealii::TrilinosWrappers::MPI::Vector tmp_u, tmp_p;
   };
 
   // Initialization.
@@ -160,8 +162,11 @@ public:
                 const Function<dim>         &exact_solution) const;
 
 protected:
+  dealii::ConditionalOStream pcout{
+    std::cout, dealii::Utilities::MPI::this_mpi_process(MPI_COMM_WORLD) == 0};
+
   // Measures the wall time of each section, prints a summary table when the program ends
-  mutable dealii::TimerOutput timer{std::cout, dealii::TimerOutput::summary,
+  mutable dealii::TimerOutput timer{MPI_COMM_WORLD, pcout, dealii::TimerOutput::summary,
                                     dealii::TimerOutput::wall_times};
 
   // Name of the mesh.
@@ -201,7 +206,7 @@ protected:
   };
 
   // Triangulation.
-  Triangulation<dim> mesh;
+  dealii::parallel::fullydistributed::Triangulation<dim> mesh{MPI_COMM_WORLD};
 
   // Velocity finite element space.
   std::unique_ptr<FiniteElement<dim>> fe_vel;
@@ -224,32 +229,35 @@ protected:
   // DoF per block.
   std::vector<types::global_dof_index> dofs_per_block;
 
+  std::vector<dealii::IndexSet> block_owned_dofs;
+  std::vector<dealii::IndexSet> block_relevant_dofs;
+
   // Sparsity pattern.
-  BlockSparsityPattern sparsity_pattern;
+  dealii::TrilinosWrappers::BlockSparsityPattern sparsity_pattern;
 
   // Stiffness matrix.
-  BlockSparseMatrix<double> stiffness_matrix;
+  dealii::TrilinosWrappers::BlockSparseMatrix stiffness_matrix;
 
   // Mass matrix.
-  BlockSparseMatrix<double> mass_matrix;
+  dealii::TrilinosWrappers::BlockSparseMatrix mass_matrix;
 
   // Transport matrix.
-  BlockSparseMatrix<double> transport_matrix;
+  dealii::TrilinosWrappers::BlockSparseMatrix transport_matrix;
 
   // System matrix.
-  BlockSparseMatrix<double> system_matrix;
+  dealii::TrilinosWrappers::BlockSparseMatrix system_matrix;
 
   // System right-hand side.
-  BlockVector<double> system_rhs;
+  dealii::TrilinosWrappers::MPI::BlockVector system_rhs;
 
   // Forcing vector.
-  BlockVector<double> forcing_term;
+  dealii::TrilinosWrappers::MPI::BlockVector forcing_term;
 
   // System solution.
-  BlockVector<double> solution;
+  dealii::TrilinosWrappers::MPI::BlockVector solution;
   
   // Previous solution.
-  BlockVector<double> solution_old;
+  dealii::TrilinosWrappers::MPI::BlockVector solution_old;
 
   // pvd recorder
   mutable std::vector<std::pair<double, std::string>> times_and_names;

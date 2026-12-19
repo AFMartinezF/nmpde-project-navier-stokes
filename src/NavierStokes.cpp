@@ -5,26 +5,27 @@ NavierStokes::setup()
 {
   dealii::TimerOutput::Scope timer_section(timer, "setup");
 
-  std::cout << "===============================================" << std::endl;
+  pcout << "===============================================" << std::endl;
 
   // Create the mesh.
   {
-    std::cout << "Initializing the mesh" << std::endl;
+    pcout << "Initializing the mesh" << std::endl;
 
     // Read the mesh from file.
+    dealii::Triangulation<dim> mesh_serial;
     GridIn<dim> grid_in;
-    grid_in.attach_triangulation(mesh);
+    grid_in.attach_triangulation(mesh_serial);
 
     std::ifstream mesh_file(mesh_file_name);
     grid_in.read_msh(mesh_file);
 
-    std::cout << "  Number of elements = " << mesh.n_active_cells()
-              << std::endl;
+    pcout << "  Number of elements = " << mesh_serial.n_active_cells()
+          << std::endl;
 
     std::map<types::boundary_id, unsigned int> boundary_count;
     std::map<types::material_id, unsigned int> material_count;
 
-    for (const auto &cell : mesh.active_cell_iterators())
+    for (const auto &cell : mesh_serial.active_cell_iterators())
       {
         ++material_count[cell->material_id()];
         for (const auto &face : cell->face_iterators())
@@ -35,20 +36,27 @@ NavierStokes::setup()
               }
           }
       }
-    std::cout << "  Boundary IDs (id: #faces)" << std::endl;
+    pcout << "  Boundary IDs (id: #faces)" << std::endl;
     for (const auto &[id, n] : boundary_count)
-      std::cout << "    " << id << ": " << n << std::endl;
+      pcout << "    " << id << ": " << n << std::endl;
 
-    std::cout << "  Material IDs (id: #cells)" << std::endl;
+    pcout << "  Material IDs (id: #cells)" << std::endl;
     for (const auto &[id, n] : material_count)
-      std::cout << "    " << id << ": " << n << std::endl;
+      pcout << "    " << id << ": " << n << std::endl;
+
+    const unsigned int mpi_size = dealii::Utilities::MPI::n_mpi_processes(MPI_COMM_WORLD);
+    dealii::GridTools::partition_triangulation(mpi_size, mesh_serial);
+    const dealii::TriangulationDescription::Description<dim, dim> description =
+      dealii::TriangulationDescription::Utilities::create_description_from_triangulation(
+        mesh_serial, MPI_COMM_WORLD);
+    mesh.create_triangulation(description);
   }
 
-  std::cout << "-----------------------------------------------" << std::endl;
+  pcout << "-----------------------------------------------" << std::endl;
 
   // Initialize the finite element space.
   {
-    std::cout << "Initializing the finite element space" << std::endl;
+    pcout << "Initializing the finite element space" << std::endl;
 
     fe_pres = std::make_unique<FE_SimplexP<dim>>(r);
     fe_vel = std::make_unique<FE_SimplexP<dim>>(r+1);
@@ -57,34 +65,34 @@ NavierStokes::setup()
       *fe_pres, 1
     );
 
-    std::cout << "  Degree of velocity                  = " << fe_vel->degree << std::endl;
-    std::cout << "  velocity DoFs per cell              = " << fe_vel->dofs_per_cell
-              << std::endl;
+    pcout << "  Degree of velocity                  = " << fe_vel->degree << std::endl;
+    pcout << "  velocity DoFs per cell              = " << fe_vel->dofs_per_cell
+          << std::endl;
 
-    std::cout << "  Degree of pressure                  = " << fe_pres->degree << std::endl;
-    std::cout << "  pressure DoFs per cell              = " << fe_pres->dofs_per_cell
-              << std::endl;
+    pcout << "  Degree of pressure                  = " << fe_pres->degree << std::endl;
+    pcout << "  pressure DoFs per cell              = " << fe_pres->dofs_per_cell
+          << std::endl;
     
-    std::cout << "  Degree                              = " << fe->degree << std::endl;
-    std::cout << "  DoFs per cell                       = " << fe->dofs_per_cell
-              << std::endl;
+    pcout << "  Degree                              = " << fe->degree << std::endl;
+    pcout << "  DoFs per cell                       = " << fe->dofs_per_cell
+          << std::endl;
 
     quadrature = std::make_unique<QGaussSimplex<dim>>(fe->degree + 1);
 
-    std::cout << "  Quadrature points per cell          = " << quadrature->size()
-              << std::endl;
+    pcout << "  Quadrature points per cell          = " << quadrature->size()
+          << std::endl;
 
     quadrature_boundary = std::make_unique<QGaussSimplex<dim - 1>>(fe->degree + 1);
 
-    std::cout << "  Quadrature points per boundary cell = " << quadrature_boundary->size()
-              << std::endl;
+    pcout << "  Quadrature points per boundary cell = " << quadrature_boundary->size()
+          << std::endl;
   }
 
-  std::cout << "-----------------------------------------------" << std::endl;
+  pcout << "-----------------------------------------------" << std::endl;
 
   // Initialize the DoF handler.
   {
-    std::cout << "Initializing the DoF handler" << std::endl;
+    pcout << "Initializing the DoF handler" << std::endl;
 
     dof_handler.reinit(mesh);
     dof_handler.distribute_dofs(*fe);
@@ -95,19 +103,25 @@ NavierStokes::setup()
 
     dofs_per_block =
       DoFTools::count_dofs_per_fe_block(dof_handler, block_component);
-    const unsigned int n_u = dofs_per_block[0];
-    const unsigned int n_p = dofs_per_block[1];
+    const dealii::types::global_dof_index n_u = dofs_per_block[0];
+    const dealii::types::global_dof_index n_p = dofs_per_block[1];
 
-    std::cout << "  Number of DoFs = " << dof_handler.n_dofs() << std::endl;
+    const dealii::IndexSet owned_dofs = dof_handler.locally_owned_dofs();
+    const dealii::IndexSet relevant_dofs =
+      dealii::DoFTools::extract_locally_relevant_dofs(dof_handler);
+    block_owned_dofs    = {owned_dofs.get_view(0, n_u), owned_dofs.get_view(n_u, n_u + n_p)};
+    block_relevant_dofs = {relevant_dofs.get_view(0, n_u), relevant_dofs.get_view(n_u, n_u + n_p)};
+
+    pcout << "  Number of DoFs = " << dof_handler.n_dofs() << std::endl;
   }
 
-  std::cout << "-----------------------------------------------" << std::endl;
+  pcout << "-----------------------------------------------" << std::endl;
 
   // Initialize the linear system.
   {
-    std::cout << "Initializing the linear system" << std::endl;
+    pcout << "Initializing the linear system" << std::endl;
 
-    std::cout << "  Initializing the sparsity pattern" << std::endl;
+    pcout << "  Initializing the sparsity pattern" << std::endl;
 
     Table<2, DoFTools::Coupling> coupling(dim + 1, dim + 1);
     for (unsigned int c = 0; c < dim + 1; ++c) {
@@ -116,23 +130,23 @@ NavierStokes::setup()
                                                 : DoFTools::always;
       }
     }
-    BlockDynamicSparsityPattern dsp(dofs_per_block, dofs_per_block);
-    DoFTools::make_sparsity_pattern(dof_handler, coupling, dsp);
-    sparsity_pattern.copy_from(dsp);
+    sparsity_pattern.reinit(block_owned_dofs, MPI_COMM_WORLD);
+    DoFTools::make_sparsity_pattern(dof_handler, coupling, sparsity_pattern);
+    sparsity_pattern.compress();
 
-    std::cout << "  Initializing the system matrix" << std::endl;
+    pcout << "  Initializing the system matrix" << std::endl;
     stiffness_matrix.reinit(sparsity_pattern);
     mass_matrix.reinit(sparsity_pattern);
     transport_matrix.reinit(sparsity_pattern);
     system_matrix.reinit(sparsity_pattern);
 
-    std::cout << "  Initializing the system right-hand side" << std::endl;
-    system_rhs.reinit(dofs_per_block);
-    std::cout << "  Initializing the solution vector" << std::endl;
-    solution.reinit(dofs_per_block);
-    solution_old.reinit(dofs_per_block);
-    std::cout << "  Initializing the forcing term vector" << std::endl;
-    forcing_term.reinit(dofs_per_block);
+    pcout << "  Initializing the system right-hand side" << std::endl;
+    system_rhs.reinit(block_owned_dofs, MPI_COMM_WORLD);
+    pcout << "  Initializing the solution vector" << std::endl;
+    solution.reinit(block_owned_dofs, MPI_COMM_WORLD);
+    solution_old.reinit(block_owned_dofs, block_relevant_dofs, MPI_COMM_WORLD);
+    pcout << "  Initializing the forcing term vector" << std::endl;
+    forcing_term.reinit(block_owned_dofs, MPI_COMM_WORLD);
 
   }
 }
@@ -143,9 +157,9 @@ NavierStokes::assemble()
 {
   dealii::TimerOutput::Scope timer_section(timer, "assemble constant matrices");
 
-  std::cout << "===============================================" << std::endl;
+  pcout << "===============================================" << std::endl;
 
-  std::cout << "  Assembling the stiffness, mass and forcing" << std::endl;
+  pcout << "  Assembling the stiffness, mass and forcing" << std::endl;
 
   // Number of local DoFs for each element.
   const unsigned int dofs_per_cell = fe->dofs_per_cell;
@@ -176,6 +190,8 @@ NavierStokes::assemble()
   // Assemble the time independent component of the system matrix
   for (const auto &cell : dof_handler.active_cell_iterators())
     {
+      if (!cell->is_locally_owned()) continue;
+
       fe_values.reinit(cell);
 
       cell_stiffness = 0.0;
@@ -219,6 +235,10 @@ NavierStokes::assemble()
       mass_matrix.add(dof_indices, cell_mass);
       forcing_term.add(dof_indices, cell_forcing);
     }
+
+  stiffness_matrix.compress(dealii::VectorOperation::add);
+  mass_matrix.compress(dealii::VectorOperation::add);
+  forcing_term.compress(dealii::VectorOperation::add);
 }
 
 void
@@ -252,6 +272,8 @@ NavierStokes::solve_time_step(const unsigned int time_step)
 
   for (const auto &cell : dof_handler.active_cell_iterators())
     {
+      if (!cell->is_locally_owned()) continue;
+
       fe_values.reinit(cell);
       cell_transport = 0.0;
 
@@ -283,6 +305,8 @@ NavierStokes::solve_time_step(const unsigned int time_step)
       transport_matrix.add(dof_indices, cell_transport);
     }
 
+  transport_matrix.compress(dealii::VectorOperation::add);
+
   timer.leave_subsection();
   timer.enter_subsection("build system and BCs");
 
@@ -293,13 +317,13 @@ NavierStokes::solve_time_step(const unsigned int time_step)
   system_matrix.add(theta, transport_matrix);
 
   // Build RHS ((M/dt - (1-theta) (A + C)) u_old + F).
-  BlockVector<double> tmp(dofs_per_block);
+  dealii::TrilinosWrappers::MPI::BlockVector tmp(block_owned_dofs, MPI_COMM_WORLD);
   system_rhs = forcing_term;
-  mass_matrix.vmult(tmp, solution_old);
+  mass_matrix.vmult(tmp, solution);
   system_rhs.add(1.0 / dt, tmp);
-  stiffness_matrix.vmult(tmp, solution_old);
+  stiffness_matrix.vmult(tmp, solution);
   system_rhs.add(-(1.0 - theta), tmp);
-  transport_matrix.vmult(tmp, solution_old);
+  transport_matrix.vmult(tmp, solution);
   system_rhs.add(-(1.0 - theta), tmp);
 
   // Boundary conditions.
@@ -337,23 +361,23 @@ NavierStokes::solve_time_step(const unsigned int time_step)
 
   // Solve the system.
   ReductionControl solver_control(20000, 1.0e-10, 1.0e-6);
-  SolverGMRES<BlockVector<double>>::AdditionalData gmres_data(200);
+  SolverGMRES<dealii::TrilinosWrappers::MPI::BlockVector>::AdditionalData gmres_data(200);
   gmres_data.right_preconditioning = true;
-  SolverGMRES<BlockVector<double>> solver(solver_control, gmres_data);
+  SolverGMRES<dealii::TrilinosWrappers::MPI::BlockVector> solver(solver_control, gmres_data);
 
-  std::cout << "  Solving the linear system" << std::endl;
+  pcout << "  Solving the linear system" << std::endl;
 
   solver.solve(system_matrix, solution, system_rhs, preconditioner);
   timer.leave_subsection();
 
-  std::cout << "  t = " << time << ", " << solver_control.last_step() << " GMRES iterations"
-            << std::endl;
+  pcout << "  t = " << time << ", " << solver_control.last_step() << " GMRES iterations"
+        << std::endl;
 }
 
 void
 NavierStokes::solve()
 {
-  std::cout << "===============================================" << std::endl;
+  pcout << "===============================================" << std::endl;
 
   // PreconditionIdentity preconditioner;
 
@@ -396,7 +420,7 @@ NavierStokes::output(const unsigned int &time_step) const
 {
   dealii::TimerOutput::Scope timer_section(timer, "output");
 
-  std::cout << "===============================================" << std::endl;
+  pcout << "===============================================" << std::endl;
 
   std::vector<std::string> names(dim, "velocity");
   names.push_back("pressure");
@@ -405,26 +429,30 @@ NavierStokes::output(const unsigned int &time_step) const
     interpretation(dim, DataComponentInterpretation::component_is_part_of_vector);
   interpretation.push_back(DataComponentInterpretation::component_is_scalar);
 
+  dealii::TrilinosWrappers::MPI::BlockVector solution_ghosted(block_owned_dofs,
+                                                              block_relevant_dofs,
+                                                              MPI_COMM_WORLD);
+  solution_ghosted = solution;
+
   DataOut<dim> data_out;
 
-  data_out.add_data_vector(dof_handler, solution, names, interpretation);
+  data_out.add_data_vector(dof_handler, solution_ghosted, names, interpretation);
   data_out.build_patches();
 
   // Use std::filesystem to construct the output file name based on the
   // mesh file name.
   const std::filesystem::path mesh_path(mesh_file_name);
-  std::ostringstream name;
-  name << "output-" << mesh_path.stem().string() << "-"
-       << std::setfill('0') << std::setw(5) << time_step << ".vtu";
-  
-  std::ofstream output_file(name.str());
-  data_out.write_vtu(output_file);
+  const std::string base_name = "output-" + mesh_path.stem().string();
+  const std::string pvtu_name =
+    data_out.write_vtu_with_pvtu_record("./", base_name, time_step, MPI_COMM_WORLD, 5);
 
-  times_and_names.emplace_back(time, name.str());
-  std::ofstream pvd_output("output-" + mesh_path.stem().string() + ".pvd");
-  DataOutBase::write_pvd_record(pvd_output, times_and_names);
+  times_and_names.emplace_back(time, pvtu_name);
+  if (dealii::Utilities::MPI::this_mpi_process(MPI_COMM_WORLD) == 0){
+    std::ofstream pvd_output(base_name + ".pvd");
+    DataOutBase::write_pvd_record(pvd_output, times_and_names);
+  }
 
-  std::cout << "Output written to " << name.str() << std::endl;
+  pcout << "Output written to " << pvtu_name << std::endl;
 }
 
 /*

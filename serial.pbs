@@ -1,0 +1,28 @@
+#!/bin/bash
+#PBS -N ns-serial
+#PBS -q cpu
+#PBS -l select=1:ncpus=1:mem=4gb
+#PBS -l walltime=00:20:00
+#PBS -j oe
+
+# Time per section of the original serial code
+# Submit from the project root, after ./build.sh:  qsub serial.pbs
+
+PROJECT="$PBS_O_WORKDIR"
+OUTDIR="$PROJECT/results/${PBS_JOBID%%.*}"
+MESHES="$PROJECT/results/meshes"
+N_STEPS=10
+
+mkdir -p "$OUTDIR/output" && cd "$OUTDIR/output"
+exec > ../run.log 2>&1
+lscpu
+
+apptainer exec --cleanenv ~/amsc_mk_2025.sif bash -c "
+  source /u/sw/etc/profile.d/mk.sh && module load gcc-glibc dealii
+  export OMP_NUM_THREADS=1
+  $PROJECT/build-serial/build/benchmark $MESHES/navierStokes2D-r2.msh 0.01 $N_STEPS \
+    > ../serial.log 2>&1"
+status=$?
+
+echo "Finished $(date) with exit status $status"
+exit $status

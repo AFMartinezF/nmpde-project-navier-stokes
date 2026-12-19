@@ -25,6 +25,64 @@ $ cmake ..
 $ make
 ```
 
+## Mesh Generation
+
+Mesh generation scripts and Gmsh geometry definitions are provided in the `mesh_gen/` directory. Generated mesh files are stored in `mesh/` .
+
+### Requirements
+
+- Gmsh
+- GNU Make
+- Bash
+
+### Install Gmsh
+
+On Arch Linux:
+
+```bash
+sudo pacman -S gmsh
+```
+
+On Ubuntu:
+
+```bash
+sudo apt install gmsh
+```
+
+### Generate 3D meshes
+
+```bash
+make -f mesh_gen/Makefile mesh DIM=3 PAIRS="2.0 0.2 3.0 0.3 4.0 0.4"
+```
+
+### Generate 2D meshes
+
+```bash
+make -f mesh_gen/Makefile mesh DIM=2 PAIRS="2.0 0.2 3.0 0.3"
+```
+
+Each pair specifies `lc_coarse` followed by `lc_fine`.
+
+Generated meshes follow this naming convention:
+
+```text
+mesh_<DIM>D_coarse_<lc_coarse>_fine_<lc_fine>.msh
+```
+
+### Clean generated meshes
+
+```bash
+make -f mesh_gen/Makefile clean
+```
+
+For reference, the whole structure is 41x220x41 (x, y, z). lc_fine is the distance between each mesh point (x, y) around the circle/cylinder. the lc_coarse is the distance of mesh points around the rectangle/box and on cylinder's z-axis.
+
+### Visual example:
+
+This is a 2D mesh with lc_fine=0.2 and lc_coarse=2.0
+
+![alt text](readme/2dmesh.png)
+
 ## Executing
 The executables are created in the `build` folder. Run them from there, since the mesh path is relative (`../mesh/navierStokes2D.msh`).
 

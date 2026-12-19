@@ -48,3 +48,6 @@
 
 # Force Image
 *forces.png
+
+mesh/*.msh
+mesh/*.msh2

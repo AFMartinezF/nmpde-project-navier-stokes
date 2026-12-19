@@ -380,6 +380,134 @@ NavierStokes::solve_time_step(const unsigned int time_step)
             << std::endl;
 }
 
+// Function for computing forces on the cylinder boundary
+Tensor<1, NavierStokes::dim> NavierStokes::compute_forces(const types::boundary_id cylinder_id) const
+{
+  // Initialize total force to zero.
+  Tensor<1, dim> forces;
+
+  // Number of quadrature points per face.
+  const unsigned int n_q = quadrature_boundary->size();
+
+  // Evaluate finite element quantities on boundary faces.
+  FEFaceValues<dim> fe_face_values(
+    *fe,
+    *quadrature_boundary,
+    update_values |
+    update_gradients |
+    update_quadrature_points |
+    update_normal_vectors |
+    update_JxW_values);
+
+  // Extract velocity and pressure components.
+  const FEValuesExtractors::Vector velocity(0);
+  const FEValuesExtractors::Scalar pressure(dim);
+
+  // Storage for velocity gradients and pressure.
+  std::vector<Tensor<2, dim>> grad_u(n_q);
+  std::vector<double> p(n_q);
+
+  unsigned int cylinder_faces = 0;
+
+  // Loop over all active cells.
+  for (const auto &cell : dof_handler.active_cell_iterators())
+  {
+    // Loop over all faces of the current cell.
+    for (unsigned int face = 0; face < cell->n_faces(); ++face)
+    {
+      // Only consider faces belonging to the cylinder.
+      if (cell->face(face)->at_boundary() &&
+          cell->face(face)->boundary_id() == cylinder_id)
+      {
+        ++cylinder_faces;
+
+        fe_face_values.reinit(cell, face);
+
+        // Evaluate velocity gradients and pressure.
+        fe_face_values[velocity].get_function_gradients(
+          solution, grad_u);
+
+        fe_face_values[pressure].get_function_values(
+          solution, p);
+
+        // Integrate over the current face.
+        for (unsigned int q = 0; q < n_q; ++q)
+        {
+          // Outward normal of the fluid domain.
+          const Tensor<1, dim> normal =
+            fe_face_values.normal_vector(q);
+
+          // Local viscosity.
+          const double nu_loc =
+            nu(fe_face_values.quadrature_point(q));
+
+          // Pressure contribution.
+          const Tensor<1, dim> pressure_force =
+            p[q] * normal;
+
+          // Viscous contribution.
+          const Tensor<1, dim> viscous_force =
+            -nu_loc * (grad_u[q] + transpose(grad_u[q])) * normal;
+
+          // Add contribution to the total force.
+          forces += (pressure_force + viscous_force)
+                    * fe_face_values.JxW(q);
+        }
+      }
+    }
+  }
+
+  AssertThrow(cylinder_faces > 0,
+              ExcMessage("Cylinder boundary ID not found."));
+
+  return forces;
+}
+
+void
+NavierStokes::output_forces(const unsigned int time_step) const
+{
+  
+  // Calculate the reference Reynolds number.
+  const double Re_ref = reference_reynolds();
+
+  // Calculate drag and lift forces.
+  const Tensor<1, dim> forces = compute_forces(cylinder_id);
+
+  const double FD = forces[0];
+  const double FL = forces[1];
+
+  // Calculate drag and lift coefficients.
+  const double CD = FD / (U_ref * U_ref * D);
+  const double CL = FL / (U_ref * U_ref * D);
+
+  // Create a new CSV file on the first time step.
+  // Append results on subsequent time steps.
+  std::ofstream force_file(
+    "forces.csv",
+    time_step == 1 ? std::ios::trunc : std::ios::app);
+
+  AssertThrow(force_file.is_open(),
+              ExcMessage("Could not open forces.csv"));
+
+  force_file << std::setprecision(12);
+
+  // Write column names only once.
+  if (time_step == 1)
+    force_file << "time,Re_ref,FD,FL,CD_project,CL_project\n";
+
+  // Write results.
+  force_file << time << ","
+             << Re_ref << ","
+             << FD << ","
+             << FL << ","
+             << CD << ","
+             << CL << "\n";
+
+  // Print results to terminal.
+  std::cout << "  CD = " << CD
+            << ", CL = " << CL << std::endl;
+}
+
 void
 NavierStokes::solve()
 {
@@ -396,7 +524,7 @@ NavierStokes::solve()
   time                            = 0.0;
   unsigned int time_step          = 0;
   const unsigned int output_every = 10;
-  
+
   output(time_step);
 
   solution_old = solution;
@@ -410,6 +538,8 @@ NavierStokes::solve()
     solution_two_old = solution_old;
     solution_old = solution;
     solve_time_step(time_step);
+
+    output_forces(time_step);
 
     if (time_step % output_every == 0)
       output(time_step);

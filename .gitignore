@@ -41,3 +41,13 @@
 *.app
 
 /*build*/
+
+# Others files & formats
+*.pdf
+*CLAUDE.md
+
+# Force Image
+*forces.png
+
+mesh/*.msh
+mesh/*.msh2

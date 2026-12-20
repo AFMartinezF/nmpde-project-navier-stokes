@@ -380,34 +380,81 @@ NavierStokes::assemble_time_step(const unsigned int time_step)
 }
 
 void
+NavierStokes::select_preconditioner_and_solve(
+    SolverGMRES<TrilinosWrappers::MPI::BlockVector> &solver)
+{
+  switch (preconditioner_type)
+  {
+    // No preconditioning.
+    case Preconditioners::Type::Identity:
+    {
+      PreconditionIdentity preconditioner;
+
+      timer.enter_subsection("GMRES solve");
+
+      solver.solve(system_matrix, solution,
+                   system_rhs, preconditioner);
+
+      timer.leave_subsection();
+
+      break;
+    }
+
+    // Approximate SIMPLE.
+    case Preconditioners::Type::aSIMPLE:
+    {
+      timer.enter_subsection("preconditioner setup new");
+
+      Preconditioners::ApproxSimplePreconditioner preconditioner;
+
+      preconditioner.initialize(
+          system_matrix.block(0,0),
+          system_matrix.block(0,1),
+          system_matrix.block(1,0));
+
+      timer.leave_subsection();
+
+      timer.enter_subsection("GMRES solve");
+
+      solver.solve(system_matrix, solution,
+                   system_rhs, preconditioner);
+
+      timer.leave_subsection();
+
+      break;
+    }
+
+    default:
+      AssertThrow(false, ExcMessage("Unknown preconditioner."));
+  }
+}
+
+void
 NavierStokes::solve_time_step(const unsigned int time_step)
 {
+  // Assemble the linear system.
   assemble_time_step(time_step);
 
-  timer.enter_subsection("preconditioner setup");
-
-  // Apply SIMPLE preconditioner.
-  SimplePreconditioner preconditioner;
-  preconditioner.initialize(system_matrix.block(0,0),
-                            system_matrix.block(0,1),
-                            system_matrix.block(1,0));
-
-  timer.leave_subsection();
-  timer.enter_subsection("GMRES solve");
-
-  // Solve the system.
+  // Initialize GMRES.
   ReductionControl solver_control(20000, 1.0e-10, 1.0e-10);
-  SolverGMRES<dealii::TrilinosWrappers::MPI::BlockVector>::AdditionalData gmres_data(200);
-  gmres_data.right_preconditioning = true;
-  SolverGMRES<dealii::TrilinosWrappers::MPI::BlockVector> solver(solver_control, gmres_data);
 
+  SolverGMRES<TrilinosWrappers::MPI::BlockVector>
+      ::AdditionalData gmres_data(200);
+
+  gmres_data.right_preconditioning = true;
+
+  SolverGMRES<TrilinosWrappers::MPI::BlockVector>
+      solver(solver_control, gmres_data);
+
+  // Select preconditioner and solve.
   pcout << "  Solving the linear system" << std::endl;
 
-  solver.solve(system_matrix, solution, system_rhs, preconditioner);
-  timer.leave_subsection();
+  select_preconditioner_and_solve(solver);
 
-  pcout << "  t = " << time << ", " << solver_control.last_step() << " GMRES iterations"
-        << std::endl;
+  // Print solver statistics.
+  pcout << "  t = " << time
+        << ", " << solver_control.last_step()
+        << " GMRES iterations" << std::endl;
 }
 
 // Function for computing forces on the cylinder boundary

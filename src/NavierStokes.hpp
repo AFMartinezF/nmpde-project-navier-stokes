@@ -1,6 +1,8 @@
 #ifndef NAVIER_STOKES_HPP
 #define NAVIER_STOKES_HPP
 
+#include "Preconditioners.hpp"
+
 #include <deal.II/base/conditional_ostream.h>
 #include <deal.II/base/index_set.h>
 #include <deal.II/base/mpi.h>
@@ -80,7 +82,8 @@ public:
                     const double &theta_,
                     const std::function<double(const Point<dim> &)> &nu_,
                     const std::function<Tensor<1, dim>(const Point<dim> &)> &f_,
-                    const Function<dim> &u0_)
+                    const Function<dim> &u0_,
+                    const Preconditioners::Type preconditioner_type_)
     : mesh_file_name(mesh_file_name_)
     , r(r_)
     , T(T_)
@@ -89,64 +92,8 @@ public:
     , nu(nu_)
     , f(f_)
     , u0(u0_)
+    , preconditioner_type(preconditioner_type_)
   {}
-
-
-  // Vibe coded slop preconditioner, hope it works
-  class SimplePreconditioner
-  {
-  public:
-    void initialize(const dealii::TrilinosWrappers::SparseMatrix &F_,
-                    const dealii::TrilinosWrappers::SparseMatrix &Bt_,   // block(0,1)
-                    const dealii::TrilinosWrappers::SparseMatrix &B_)    // block(1,0)
-    {
-      Bt = &Bt_;
-      B  = &B_;
-
-      prec_F.initialize(F_);                 // ILU(0) for F^{-1}
-
-      const dealii::IndexSet owned_u = F_.locally_owned_range_indices();
-      Dinv.reinit(owned_u, F_.get_mpi_communicator());
-      for (const dealii::types::global_dof_index i : owned_u)
-        Dinv[i] = 1.0 / F_.diag_element(i);
-      Dinv.compress(dealii::VectorOperation::insert);
-
-      // S = B D^{-1} B^T
-      B_.mmult(S, Bt_, Dinv);
-      prec_S.initialize(S);
-
-      tmp_u.reinit(owned_u, F_.get_mpi_communicator());
-      tmp_p.reinit(B_.locally_owned_range_indices(), B_.get_mpi_communicator());
-    }
-
-    void vmult(dealii::TrilinosWrappers::MPI::BlockVector &dst,
-               const dealii::TrilinosWrappers::MPI::BlockVector &src) const
-    {
-      // 1. u* = F^{-1} r_u
-      prec_F.vmult(dst.block(0), src.block(0));
-
-      // 2. dp = S^{-1} (B u* - r_p)
-      B->vmult(tmp_p, dst.block(0));
-      tmp_p -= src.block(1);
-      prec_S.vmult(dst.block(1), tmp_p);
-
-      // 3. u = u* - D^{-1} B^T dp
-      Bt->vmult(tmp_u, dst.block(1));
-      tmp_u.scale(Dinv);
-      dst.block(0) -= tmp_u;
-    }
-  
-  private:
-    const dealii::TrilinosWrappers::SparseMatrix *Bt = nullptr;
-    const dealii::TrilinosWrappers::SparseMatrix *B  = nullptr;
-
-    dealii::TrilinosWrappers::PreconditionILU prec_F;
-    dealii::TrilinosWrappers::MPI::Vector     Dinv;
-    dealii::TrilinosWrappers::SparseMatrix    S;
-    dealii::TrilinosWrappers::PreconditionAMG prec_S;
-
-    mutable dealii::TrilinosWrappers::MPI::Vector tmp_u, tmp_p;
-  };
 
   // Initialization.
   void
@@ -163,6 +110,11 @@ public:
   // Time step solver.
   void
   solve_time_step(const unsigned int time_step);
+
+  // Select preconditioner and solve the linear system.
+  void
+  select_preconditioner_and_solve(
+    SolverGMRES<TrilinosWrappers::MPI::BlockVector> &solver);
 
   // System solution.
   void
@@ -209,6 +161,9 @@ protected:
 
   // Initial condition.
   const Function<dim> &u0;
+
+  // Selected preconditioner.
+  const Preconditioners::Type preconditioner_type;
 
   // Inflow boundary function
   class InletVelocity : public Function<dim>

@@ -233,6 +233,9 @@ protected:
   dealii::TrilinosWrappers::MPI::BlockVector solution_old;
   dealii::TrilinosWrappers::MPI::BlockVector solution_two_old;
 
+  // Scaled inverse lumped velocity mass matrix for aYosida.
+  dealii::TrilinosWrappers::MPI::Vector yosida_weights;
+
   // pvd recorder
   mutable std::vector<std::pair<double, std::string>> times_and_names;
 };

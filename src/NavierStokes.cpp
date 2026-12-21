@@ -424,6 +424,54 @@ NavierStokes::select_preconditioner_and_solve(
       break;
     }
 
+    // Approximate SIMPLE with Schwarz.
+    case Preconditioners::Type::aSIMPLE_Schwarz:
+    {
+      timer.enter_subsection("preconditioner setup new");
+
+      Preconditioners::ApproxSimplePreconditionerSchwarz preconditioner;
+
+      preconditioner.initialize(
+          system_matrix.block(0,0),
+          system_matrix.block(0,1),
+          system_matrix.block(1,0));
+
+      timer.leave_subsection();
+
+      timer.enter_subsection("GMRES solve");
+
+      solver.solve(system_matrix, solution,
+                   system_rhs, preconditioner);
+
+      timer.leave_subsection();
+
+      break;
+    }
+
+    // SIMPLE
+    case Preconditioners::Type::SIMPLE:
+    {
+      timer.enter_subsection("preconditioner setup new");
+
+      Preconditioners::SimplePreconditioner preconditioner;
+
+      preconditioner.initialize(
+          system_matrix.block(0,0),
+          system_matrix.block(0,1),
+          system_matrix.block(1,0));
+
+      timer.leave_subsection();
+
+      timer.enter_subsection("GMRES solve");
+
+      solver.solve(system_matrix, solution,
+                   system_rhs, preconditioner);
+
+      timer.leave_subsection();
+
+      break;
+    }
+
     default:
       AssertThrow(false, ExcMessage("Unknown preconditioner."));
   }

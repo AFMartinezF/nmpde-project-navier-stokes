@@ -177,6 +177,20 @@ NavierStokes::assemble()
   FullMatrix<double> cell_matrix(dofs_per_cell, dofs_per_cell);
   Vector<double>     cell_rhs(dofs_per_cell);
 
+  // For yosida preconditioner, we need to assemble the velocity mass matrix
+  const bool use_yosida =
+    preconditioner_type == Preconditioners::Type::aYosida;
+
+  TrilinosWrappers::BlockSparseMatrix mass_matrix;
+  FullMatrix<double> cell_mass;
+
+  if (use_yosida)
+  {
+    mass_matrix.reinit(sparsity_pattern);
+    cell_mass.reinit(dofs_per_cell, dofs_per_cell);
+  }
+
+
   std::vector<types::global_dof_index> dof_indices(dofs_per_cell);
 
   // Reset the global matrix and vector, just in case.
@@ -192,6 +206,9 @@ NavierStokes::assemble()
 
       cell_matrix = 0.0;
       cell_rhs    = 0.0;
+
+      if (use_yosida)
+        cell_mass = 0.0;
 
       for (unsigned int q = 0; q < n_q; ++q)
         {
@@ -219,9 +236,16 @@ NavierStokes::assemble()
                                            fe_values.JxW(q);
 
                   // Mass matrix term
-                  cell_matrix(i, j) += (1.0 / dt) *
-                                      scalar_product(u, v) *
-                                      fe_values.JxW(q);
+                  // Velocity mass matrix contribution.
+                  const double mass_ij =
+                      scalar_product(u, v) * fe_values.JxW(q);
+
+                  // Contribution to the system matrix.
+                  cell_matrix(i, j) += mass_ij / dt;
+
+                  // Store the unscaled mass matrix for aYosida.
+                  if (use_yosida)
+                    cell_mass(i, j) += mass_ij;
                 }
 
               // Forcing term
@@ -233,10 +257,39 @@ NavierStokes::assemble()
 
       const_system_matrix.add(dof_indices, cell_matrix);
       const_system_rhs.add(dof_indices, cell_rhs);
+      if (use_yosida)
+        mass_matrix.add(dof_indices, cell_mass);
     }
 
   const_system_matrix.compress(dealii::VectorOperation::add);
   const_system_rhs.compress(dealii::VectorOperation::add);
+
+  // Added for Yosida preonditioner,
+  // Compute dt * M_lumped^{-1} for aYosida.
+  if (use_yosida)
+  {
+    mass_matrix.compress(VectorOperation::add);
+
+    const auto &M = mass_matrix.block(0, 0);
+    const auto owned_u = M.locally_owned_range_indices();
+
+    yosida_weights.reinit(owned_u, M.get_mpi_communicator());
+
+    for (const auto i : owned_u)
+    {
+      double row_sum = 0.0;
+
+      for (auto entry = M.begin(i); entry != M.end(i); ++entry)
+        row_sum += std::abs(entry->value());
+
+      AssertThrow(row_sum > 0.0,
+                  ExcMessage("Zero lumped mass matrix entry."));
+
+      yosida_weights[i] = dt / row_sum;
+    }
+
+    yosida_weights.compress(VectorOperation::insert);
+  }
 }
 
 void
@@ -380,34 +433,154 @@ NavierStokes::assemble_time_step(const unsigned int time_step)
 }
 
 void
+NavierStokes::select_preconditioner_and_solve(
+    SolverGMRES<TrilinosWrappers::MPI::BlockVector> &solver)
+{
+  switch (preconditioner_type)
+  {
+    // No preconditioning.
+    case Preconditioners::Type::Identity:
+    {
+      PreconditionIdentity preconditioner;
+
+      timer.enter_subsection("GMRES solve");
+
+      solver.solve(system_matrix, solution,
+                   system_rhs, preconditioner);
+
+      timer.leave_subsection();
+
+      break;
+    }
+
+    // Approximate SIMPLE.
+    case Preconditioners::Type::aSIMPLE:
+    {
+      timer.enter_subsection("preconditioner setup new");
+
+      Preconditioners::ApproxSimplePreconditioner preconditioner;
+
+      preconditioner.initialize(
+          system_matrix.block(0,0),
+          system_matrix.block(0,1),
+          system_matrix.block(1,0));
+
+      timer.leave_subsection();
+
+      timer.enter_subsection("GMRES solve");
+
+      solver.solve(system_matrix, solution,
+                   system_rhs, preconditioner);
+
+      timer.leave_subsection();
+
+      break;
+    }
+
+    // Approximate SIMPLE with Schwarz.
+    case Preconditioners::Type::aSIMPLE_Schwarz:
+    {
+      timer.enter_subsection("preconditioner setup new");
+
+      Preconditioners::ApproxSimplePreconditionerSchwarz preconditioner;
+
+      preconditioner.initialize(
+          system_matrix.block(0,0),
+          system_matrix.block(0,1),
+          system_matrix.block(1,0));
+
+      timer.leave_subsection();
+
+      timer.enter_subsection("GMRES solve");
+
+      solver.solve(system_matrix, solution,
+                   system_rhs, preconditioner);
+
+      timer.leave_subsection();
+
+      break;
+    }
+
+    // SIMPLE
+    case Preconditioners::Type::SIMPLE:
+    {
+      timer.enter_subsection("preconditioner setup new");
+
+      Preconditioners::SimplePreconditioner preconditioner;
+
+      preconditioner.initialize(
+          system_matrix.block(0,0),
+          system_matrix.block(0,1),
+          system_matrix.block(1,0));
+
+      timer.leave_subsection();
+
+      timer.enter_subsection("GMRES solve");
+
+      solver.solve(system_matrix, solution,
+                   system_rhs, preconditioner);
+
+      timer.leave_subsection();
+
+      break;
+    }
+
+    // Approximate Yosida.
+    case Preconditioners::Type::aYosida:
+    {
+      timer.enter_subsection("preconditioner setup");
+    
+      Preconditioners::ApproxYosidaPreconditioner preconditioner;
+    
+      preconditioner.initialize(
+          system_matrix.block(0,0),
+          system_matrix.block(0,1),
+          system_matrix.block(1,0),
+          yosida_weights);
+      
+      timer.leave_subsection();
+      
+      timer.enter_subsection("GMRES solve");
+      
+      solver.solve(system_matrix, solution,
+                   system_rhs, preconditioner);
+      
+      timer.leave_subsection();
+      
+      break;
+    }
+
+    default:
+      AssertThrow(false, ExcMessage("Unknown preconditioner."));
+  }
+}
+
+void
 NavierStokes::solve_time_step(const unsigned int time_step)
 {
+  // Assemble the linear system.
   assemble_time_step(time_step);
 
-  timer.enter_subsection("preconditioner setup");
-
-  // Apply SIMPLE preconditioner.
-  SimplePreconditioner preconditioner;
-  preconditioner.initialize(system_matrix.block(0,0),
-                            system_matrix.block(0,1),
-                            system_matrix.block(1,0));
-
-  timer.leave_subsection();
-  timer.enter_subsection("GMRES solve");
-
-  // Solve the system.
+  // Initialize GMRES.
   ReductionControl solver_control(20000, 1.0e-10, 1.0e-10);
-  SolverGMRES<dealii::TrilinosWrappers::MPI::BlockVector>::AdditionalData gmres_data(200);
-  gmres_data.right_preconditioning = true;
-  SolverGMRES<dealii::TrilinosWrappers::MPI::BlockVector> solver(solver_control, gmres_data);
 
+  SolverGMRES<TrilinosWrappers::MPI::BlockVector>
+      ::AdditionalData gmres_data(200);
+
+  gmres_data.right_preconditioning = true;
+
+  SolverGMRES<TrilinosWrappers::MPI::BlockVector>
+      solver(solver_control, gmres_data);
+
+  // Select preconditioner and solve.
   pcout << "  Solving the linear system" << std::endl;
 
-  solver.solve(system_matrix, solution, system_rhs, preconditioner);
-  timer.leave_subsection();
+  select_preconditioner_and_solve(solver);
 
-  pcout << "  t = " << time << ", " << solver_control.last_step() << " GMRES iterations"
-        << std::endl;
+  // Print solver statistics.
+  pcout << "  t = " << time
+        << ", " << solver_control.last_step()
+        << " GMRES iterations" << std::endl;
 }
 
 // Function for computing forces on the cylinder boundary

@@ -32,7 +32,7 @@ int main(int argc, char *argv[]){
   const std::function<dealii::Tensor<1, dim>(const dealii::Point<dim> &)> f =
     [](const dealii::Point<dim> &){ return dealii::Tensor<1, dim>(); };
 
-  NavierStokes problem(mesh_file_name, r, T, dt, theta, nu, f, u0);
+  NavierStokes problem(mesh_file_name, r, T, dt, theta, nu, f, u0, Preconditioners::Type::aSIMPLE);
 
   problem.setup();
   problem.assemble();

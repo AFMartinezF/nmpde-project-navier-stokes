@@ -6,7 +6,7 @@
 #PBS -j oe 
 # -j oe Merge stdout and stderr into one file
 
-# Submit from the project root:  qsub run.pbs
+# Submit from the project root:  qsub jobs/run.pbs
 # Results go to  results/<jobid>/
 
 PROJECT="$PBS_O_WORKDIR"

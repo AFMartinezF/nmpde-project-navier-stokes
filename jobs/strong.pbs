@@ -6,7 +6,7 @@
 #PBS -j oe
 
 # Strong scaling, same mesh with more processes, 112 cpus reserve the whole node
-# Submit from the project root, after ./build.sh:  qsub strong.pbs
+# Submit from the project root, after ./build.sh:  qsub jobs/strong.pbs
 
 PROJECT="$PBS_O_WORKDIR"
 OUTDIR="$PROJECT/results/${PBS_JOBID%%.*}"

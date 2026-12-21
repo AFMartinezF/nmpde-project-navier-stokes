@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Reads the logs of a scaling job, writes scaling.csv and the plots in the same folder
-# Usage:  python3 plot_scaling.py results/<jobid>
+# Usage:  python3 plotting/plot_scaling.py results/<jobid>
 import csv
 import re
 import sys
@@ -109,7 +109,7 @@ def plot_weak(runs, folder):
 
 def main():
     if len(sys.argv) != 2:
-        sys.exit("Usage: python3 plot_scaling.py results/<jobid>")
+        sys.exit("Usage: python3 plotting/plot_scaling.py results/<jobid>")
     folder = Path(sys.argv[1])
     logs = [path for path in folder.glob("*.log") if path.name != "run.log"]
     runs = [run for run in map(read_log, logs) if run]

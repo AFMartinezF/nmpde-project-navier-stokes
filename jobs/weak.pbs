@@ -6,7 +6,7 @@
 #PBS -j oe
 
 # Weak scaling, each mesh has 4 times more cells and runs with 4 times more processes
-# Submit from the project root, after ./build.sh:  qsub weak.pbs
+# Submit from the project root, after ./build.sh:  qsub jobs/weak.pbs
 
 PROJECT="$PBS_O_WORKDIR"
 OUTDIR="$PROJECT/results/${PBS_JOBID%%.*}"

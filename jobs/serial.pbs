@@ -6,7 +6,7 @@
 #PBS -j oe
 
 # Time per section of the original serial code
-# Submit from the project root, after ./build.sh:  qsub serial.pbs
+# Submit from the project root, after ./build.sh:  qsub jobs/serial.pbs
 
 PROJECT="$PBS_O_WORKDIR"
 OUTDIR="$PROJECT/results/${PBS_JOBID%%.*}"

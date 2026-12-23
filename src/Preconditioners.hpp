@@ -3,7 +3,6 @@
 
 #include <deal.II/lac/block_vector.h>
 #include <deal.II/lac/precondition.h>
-#include <deal.II/lac/sparse_direct.h>
 #include <deal.II/lac/sparse_ilu.h>
 #include <deal.II/lac/sparse_matrix.h>
 #include <deal.II/lac/trilinos_parallel_block_vector.h>
@@ -14,14 +13,77 @@
 
 #include <Teuchos_ParameterList.hpp>
 #include <ml_MultiLevelPreconditioner.h>
+#include <umfpack.h>
+
+#include <vector>
 
 // The system matrix has the blocks [F, Bt; B, 0], each preconditioner approximates its inverse
 namespace Preconditioners {
   // Available preconditioners
   enum class Type { Identity, SIMPLE, aSIMPLE, aYosida };
 
+  // Direct LU solver, calls the UMFPACK library without its iterative refinement
+  // The refinement makes each solve about 4 times slower and a preconditioner does not need it,
+  // the deal.II class SparseDirectUMFPACK has no option to turn it off
+  class DirectSolver {
+  public:
+    DirectSolver() = default;
+    DirectSolver(const DirectSolver &) = delete;
+    DirectSolver &operator=(const DirectSolver &) = delete;
+    ~DirectSolver(){ umfpack_dl_free_numeric(&numeric); }
+
+    // Copy the matrix to the column format of UMFPACK and factorize it
+    void initialize(const dealii::SparseMatrix<double> &A){
+      std::vector<SuiteSparse_long> rows, cols;
+      std::vector<double> entries;
+      for (unsigned int i = 0; i < A.m(); ++i)
+        for (dealii::SparseMatrix<double>::const_iterator entry = A.begin(i); entry != A.end(i);
+             ++entry){
+          rows.push_back(i);
+          cols.push_back(entry->column());
+          entries.push_back(entry->value());
+        }
+
+      const SuiteSparse_long n = A.m();
+      col_start.resize(n + 1);
+      row_index.resize(entries.size());
+      values.resize(entries.size());
+      int status = umfpack_dl_triplet_to_col(n, n, entries.size(), rows.data(), cols.data(),
+                                             entries.data(), col_start.data(), row_index.data(),
+                                             values.data(), nullptr);
+      AssertThrow(status == UMFPACK_OK, dealii::ExcMessage("UMFPACK could not copy the matrix."));
+
+      umfpack_dl_defaults(control);
+      control[UMFPACK_IRSTEP] = 0;
+
+      void *symbolic = nullptr;
+      umfpack_dl_free_numeric(&numeric);
+      status = umfpack_dl_symbolic(n, n, col_start.data(), row_index.data(), values.data(),
+                                   &symbolic, control, nullptr);
+      AssertThrow(status == UMFPACK_OK, dealii::ExcMessage("UMFPACK symbolic step failed."));
+      status = umfpack_dl_numeric(col_start.data(), row_index.data(), values.data(), symbolic,
+                                  &numeric, control, nullptr);
+      umfpack_dl_free_symbolic(&symbolic);
+      AssertThrow(status == UMFPACK_OK, dealii::ExcMessage("UMFPACK factorization failed."));
+    }
+
+    // Compute dst = A^{-1} src
+    void vmult(dealii::Vector<double> &dst, const dealii::Vector<double> &src) const {
+      const int status = umfpack_dl_solve(UMFPACK_A, col_start.data(), row_index.data(),
+                                          values.data(), dst.begin(), src.begin(), numeric,
+                                          control, nullptr);
+      AssertThrow(status == UMFPACK_OK, dealii::ExcMessage("UMFPACK solve failed."));
+    }
+
+  private:
+    std::vector<SuiteSparse_long> col_start, row_index;
+    std::vector<double> values;
+    double control[UMFPACK_CONTROL];
+    void *numeric = nullptr;
+  };
+
   // Build S = B * diag(weights) * B^T and compute its direct LU factorization
-  inline void factorize_schur(dealii::SparseDirectUMFPACK &S_direct,
+  inline void factorize_schur(DirectSolver &S_direct,
                               const dealii::SparseMatrix<double> &B,
                               const dealii::SparseMatrix<double> &Bt,
                               const dealii::Vector<double> &weights){
@@ -81,7 +143,7 @@ namespace Preconditioners {
 
     dealii::SparseILU<double> prec_F;
     dealii::Vector<double> Dinv;
-    dealii::SparseDirectUMFPACK prec_S;
+    DirectSolver prec_S;
 
     mutable dealii::Vector<double> tmp_u, tmp_p;
   };
@@ -210,9 +272,9 @@ namespace Preconditioners {
     const dealii::SparseMatrix<double> *Bt = nullptr;
     const dealii::SparseMatrix<double> *B  = nullptr;
 
-    dealii::SparseDirectUMFPACK prec_F;
+    DirectSolver prec_F;
     dealii::Vector<double> Dinv;
-    dealii::SparseDirectUMFPACK prec_S;
+    DirectSolver prec_S;
 
     mutable dealii::Vector<double> tmp_u, tmp_p;
   };
@@ -261,7 +323,7 @@ namespace Preconditioners {
     const dealii::SparseMatrix<double> *B  = nullptr;
 
     dealii::SparseILU<double> prec_F;
-    dealii::SparseDirectUMFPACK prec_S;
+    DirectSolver prec_S;
 
     mutable dealii::Vector<double> tmp_u;
     mutable dealii::Vector<double> tmp_p;

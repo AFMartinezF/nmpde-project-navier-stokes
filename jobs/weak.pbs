@@ -24,7 +24,8 @@ apptainer exec --cleanenv ~/amsc_mk_2025.sif bash -c "
   for level in 0 1 2; do
     n=\$((4 ** level))
     mpirun -n \$n --map-by core --bind-to core $PROJECT/build/benchmark \
-      $MESHES/navierStokes2D-r\$level.msh 0.01 $N_STEPS > ../weak-n\$n.log 2>&1 || status=1
+      $MESHES/mesh_2D_coarse_0.03_fine_0.01-r\$level.msh 0.01 $N_STEPS \
+      > ../weak-n\$n.log 2>&1 || status=1
   done
   exit \$status"
 status=$?

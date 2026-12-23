@@ -10,7 +10,7 @@
 
 PROJECT="$PBS_O_WORKDIR"
 OUTDIR="$PROJECT/results/${PBS_JOBID%%.*}"
-MESH="$PROJECT/results/meshes/navierStokes2D-r2.msh"
+MESH="$PROJECT/results/meshes/mesh_2D_coarse_0.03_fine_0.01-r2.msh"
 PROCESSES="1 2 4 8 16 28 56"
 N_STEPS=5
 

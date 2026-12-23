@@ -20,7 +20,7 @@ lscpu
 apptainer exec --cleanenv ~/amsc_mk_2025.sif bash -c "
   source /u/sw/etc/profile.d/mk.sh && module load gcc-glibc dealii
   export OMP_NUM_THREADS=1
-  $PROJECT/build-serial/build/benchmark $MESHES/navierStokes2D-r2.msh 0.01 $N_STEPS \
+  $PROJECT/build-serial/build/benchmark $MESHES/mesh_2D_coarse_0.03_fine_0.01-r2.msh 0.01 $N_STEPS \
     > ../serial.log 2>&1"
 status=$?
 

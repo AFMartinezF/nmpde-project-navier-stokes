@@ -6,6 +6,7 @@
 #PBS -j oe 
 # -j oe Merge stdout and stderr into one file
 
+# Generate the mesh first:  make -f mesh_gen/Makefile mesh DIM=2 PAIRS="0.03 0.01"
 # Submit from the project root:  qsub jobs/run.pbs
 # Results go to  results/<jobid>/
 
@@ -24,7 +25,7 @@ cd "$OUTDIR"
 apptainer exec --cleanenv ~/amsc_mk_2025.sif bash -c \
   "source /u/sw/etc/profile.d/mk.sh && module load gcc-glibc dealii && mkdir -p $PROJECT/build && 
   cd $PROJECT/build && cmake .. && make && cd $OUTDIR &&
-  $PROJECT/build/execute $PROJECT/mesh/navierStokes2D.msh $OUTDIR"
+  $PROJECT/build/execute $PROJECT/mesh/mesh_2D_coarse_0.03_fine_0.01.msh $OUTDIR"
 status=$?
 
 # Prints exit code and send it to PBS 

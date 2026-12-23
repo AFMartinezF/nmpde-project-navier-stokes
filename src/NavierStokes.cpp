@@ -64,6 +64,9 @@ void NavierStokes<dim>::setup(){
   dof_handler.reinit(mesh);
   dof_handler.distribute_dofs(*fe);
 
+  // Give close numbers to neighbouring DoFs, it makes memory access and the ILU faster
+  dealii::DoFRenumbering::Cuthill_McKee(dof_handler);
+
   // Number all the velocity DoFs first (block 0) and then the pressure DoFs (block 1)
   std::vector<unsigned int> block_component(dim + 1, 0);
   block_component[dim] = 1;

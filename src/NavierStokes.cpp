@@ -366,26 +366,23 @@ void NavierStokes<dim>::select_preconditioner_and_solve(
     }
     case Preconditioners::Type::aSIMPLE: {
       timer.enter_subsection("preconditioner setup");
-      Preconditioners::ApproxSimplePreconditioner preconditioner;
-      preconditioner.initialize(F, Bt, B);
+      approx_simple.initialize(F, Bt, B);
       timer.leave_subsection();
-      solve_with(solver, preconditioner);
+      solve_with(solver, approx_simple);
       break;
     }
     case Preconditioners::Type::SIMPLE: {
       timer.enter_subsection("preconditioner setup");
-      Preconditioners::SimplePreconditioner preconditioner;
-      preconditioner.initialize(F, Bt, B);
+      simple.initialize(F, Bt, B);
       timer.leave_subsection();
-      solve_with(solver, preconditioner);
+      solve_with(solver, simple);
       break;
     }
     case Preconditioners::Type::aYosida: {
       timer.enter_subsection("preconditioner setup");
-      Preconditioners::ApproxYosidaPreconditioner preconditioner;
-      preconditioner.initialize(F, Bt, B, yosida_weights);
+      approx_yosida.initialize(F, Bt, B, yosida_weights);
       timer.leave_subsection();
-      solve_with(solver, preconditioner);
+      solve_with(solver, approx_yosida);
       break;
     }
     default:

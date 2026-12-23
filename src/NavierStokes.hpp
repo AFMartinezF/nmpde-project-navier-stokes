@@ -207,6 +207,11 @@ protected:
   // Scaled inverse lumped velocity mass matrix for aYosida
   dealii::Vector<double> yosida_weights;
 
+  // Preconditioners, stored here to reuse their Schur complement in all the time steps
+  Preconditioners::SimplePreconditioner simple;
+  Preconditioners::ApproxSimplePreconditioner approx_simple;
+  Preconditioners::ApproxYosidaPreconditioner approx_yosida;
+
   // Time and file name of each output, used to write the pvd file
   mutable std::vector<std::pair<double, std::string>> times_and_names;
 };

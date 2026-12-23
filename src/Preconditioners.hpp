@@ -18,6 +18,8 @@
 #include <vector>
 
 // The system matrix has the blocks [F, Bt; B, 0], each preconditioner approximates its inverse
+// S is computed only in the first time step and reused in the next ones, its changes are very small
+// Warning, if dt, theta, the viscosity or the mesh change during a run, S must be computed again
 namespace Preconditioners {
   // Available preconditioners
   enum class Type { Identity, SIMPLE, aSIMPLE, aYosida };
@@ -114,12 +116,14 @@ namespace Preconditioners {
       // ILU(0) approximation of F^{-1}
       prec_F.initialize(F_);
 
-      // S = B D^{-1} B^T
-      Dinv = inverse_diagonal(F_);
-      factorize_schur(prec_S, B_, Bt_, Dinv);
+      // S = B D^{-1} B^T, only the first time
+      if (Dinv.size() == 0){
+        Dinv = inverse_diagonal(F_);
+        factorize_schur(prec_S, B_, Bt_, Dinv);
 
-      tmp_u.reinit(F_.m());
-      tmp_p.reinit(B_.m());
+        tmp_u.reinit(F_.m());
+        tmp_p.reinit(B_.m());
+      }
     }
 
     void vmult(dealii::BlockVector<double> &dst, const dealii::BlockVector<double> &src) const {
@@ -245,12 +249,14 @@ namespace Preconditioners {
       // Direct LU factorization of F
       prec_F.initialize(F_);
 
-      // S = B D^{-1} B^T
-      Dinv = inverse_diagonal(F_);
-      factorize_schur(prec_S, B_, Bt_, Dinv);
+      // S = B D^{-1} B^T, only the first time
+      if (Dinv.size() == 0){
+        Dinv = inverse_diagonal(F_);
+        factorize_schur(prec_S, B_, Bt_, Dinv);
 
-      tmp_u.reinit(F_.m());
-      tmp_p.reinit(B_.m());
+        tmp_u.reinit(F_.m());
+        tmp_p.reinit(B_.m());
+      }
     }
 
     void vmult(dealii::BlockVector<double> &dst, const dealii::BlockVector<double> &src) const {
@@ -293,12 +299,14 @@ namespace Preconditioners {
       // ILU approximation of F^{-1}
       prec_F.initialize(F_);
 
-      // S = dt * B * M_lumped^{-1} * B^T
-      factorize_schur(prec_S, B_, Bt_, yosida_weights);
+      // S = dt * B * M_lumped^{-1} * B^T, only the first time
+      if (tmp_u.size() == 0){
+        factorize_schur(prec_S, B_, Bt_, yosida_weights);
 
-      tmp_u.reinit(F_.m());
-      tmp_p.reinit(B_.m());
-      tmp_Bt_p.reinit(F_.m());
+        tmp_u.reinit(F_.m());
+        tmp_p.reinit(B_.m());
+        tmp_Bt_p.reinit(F_.m());
+      }
     }
 
     void vmult(dealii::BlockVector<double> &dst, const dealii::BlockVector<double> &src) const {

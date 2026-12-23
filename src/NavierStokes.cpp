@@ -230,7 +230,7 @@ void NavierStokes<dim>::assemble_time_step(const unsigned int time_step){
 
   std::vector<dealii::types::global_dof_index> dof_indices(dofs_per_cell);
 
-  // Extrapolated velocity 2 u^n - u^(n-1), used to linearize the transport term
+  // Extrapolated solution 2 u^n - u^(n-1), used to linearize the transport term
   dealii::BlockVector<double> interpolated_transport = solution_old;
   interpolated_transport *= 2.0;
   interpolated_transport.add(-1.0, solution_two_old);
@@ -308,6 +308,9 @@ void NavierStokes<dim>::assemble_time_step(const unsigned int time_step){
 
   // Build the right-hand side ((M/dt - (1-theta) (A + C)) u_old + F)
   system_rhs.add(1, const_system_rhs);
+
+  // The extrapolated velocity and pressure are a better initial guess for GMRES than u^n
+  solution = interpolated_transport;
 
   // Apply the boundary conditions, inlet velocity on 1 and zero velocity on the walls
   InletVelocity inlet(time_step * dt);

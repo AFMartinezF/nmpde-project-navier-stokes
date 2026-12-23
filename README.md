@@ -23,10 +23,35 @@ Mesh files should not be uploaded to the repository. If applicable, upload `gmsh
 ├── plotting/             Python scripts for plotting 
 └── readme/               images used in this file
 ```
+## Mesh Generation
+
+Meshes are generated in `mesh/` from the geometries in `mesh_gen/`, this requires `gmsh` installed and GNU Make available.
+
+```bash
+make -f mesh_gen/Makefile mesh DIM=<2|3> PAIRS="<coarse> <fine>"
+```
+
+- `DIM`: mesh dimension, 2 or 3
+- `coarse`: distance between points far from the cylinder (and along its axis in 3D).
+- `fine`: distance between points around the cylinder.
+
+Examples:
+
+```bash
+# 2D mesh used by default, creates mesh/mesh_2D_coarse_0.03_fine_0.01.msh
+make -f mesh_gen/Makefile mesh DIM=2 PAIRS="0.03 0.01"
+
+# Two 3D meshes with one command
+make -f mesh_gen/Makefile mesh DIM=3 PAIRS="0.1 0.05 0.08 0.04"
+```
+
+2D mesh with `coarse` = 0.02 and `fine` = 0.002:
+
+![2D mesh](readme/2dmesh.png)
 
 ## Compiling
 
-To execute the code, you need CMake, an MPI compiler, Boost (>=1.72) and deal.II (>=9.3.1) built with MPI and Trilinos. These could be installed directly on your system, or you can use the provided Apptainer container `amsc_mk_2025.sif` which has all dependencies installed:
+To execute the code, you need CMake, an MPI compiler, Boost (>=1.72) and deal.II (>=9.3.1) built with MPI and Trilinos. These could be installed directly on your system, or you can use the Apptainer container `amsc_mk_2025.sif` used on the course labs:
 
 ```bash
 $ apptainer shell /path/to/amsc_mk_2025.sif
@@ -50,70 +75,6 @@ Solves the 2D Navier-Stokes problem. The optional arguments are the mesh file an
 ```bash
 $ ./build/execute [mesh_file] [output_dir]
 ```
-
-## Mesh Generation
-
-Mesh generation scripts and Gmsh geometry definitions are provided in the `mesh_gen/` directory. Generated mesh files are stored in `mesh/` .
-
-### Requirements
-
-- Gmsh
-- GNU Make
-- Bash
-
-### Install Gmsh
-
-On Arch Linux:
-
-```bash
-sudo pacman -S gmsh
-```
-
-On Ubuntu:
-
-```bash
-sudo apt install gmsh
-```
-
-### Make the script executable
-
-```bash
-chmod +x mesh_gen/generate_mesh.sh
-```
-
-### Generate 3D meshes
-
-```bash
-make -f mesh_gen/Makefile mesh DIM=3 PAIRS=0.02 0.002 0.03 0.003"
-```
-
-### Generate 2D meshes
-
-```bash
-make -f mesh_gen/Makefile mesh DIM=2 PAIRS=0.02 0.002 0.03 0.003"
-```
-
-Each pair specifies `lc_coarse` followed by `lc_fine`.
-
-Generated meshes follow this naming convention:
-
-```text
-mesh_<DIM>D_coarse_<lc_coarse>_fine_<lc_fine>.msh
-```
-
-### Clean generated meshes
-
-```bash
-make -f mesh_gen/Makefile clean
-```
-
-For reference, the whole structure is 0.41x2.20x0.41 (x, y, z). lc_fine is the distance between each mesh point (x, y) around the circle/cylinder. the lc_coarse is the distance of mesh points around the rectangle/box and on cylinder's z-axis.
-
-### Visual example:
-
-This is a 2D mesh with lc_fine=0.002 and lc_coarse=0.02
-
-![alt text](readme/2dmesh.png)
 
 
 ### `plotting/plot_forces.py`

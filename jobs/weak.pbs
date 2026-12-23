@@ -10,7 +10,6 @@
 
 PROJECT="$PBS_O_WORKDIR"
 OUTDIR="$PROJECT/results/${PBS_JOBID%%.*}"
-MESHES="$PROJECT/results/meshes"
 N_STEPS=10
 
 mkdir -p "$OUTDIR/output" && cd "$OUTDIR/output"
@@ -21,11 +20,12 @@ apptainer exec --cleanenv ~/amsc_mk_2025.sif bash -c "
   source /u/sw/etc/profile.d/mk.sh && module load gcc-glibc dealii
   export OMP_NUM_THREADS=1
   status=0
-  for level in 0 1 2; do
-    n=\$((4 ** level))
+  n=1
+  for mesh in 0.03_fine_0.01 0.015_fine_0.005 0.0075_fine_0.0025; do
     mpirun -n \$n --map-by core --bind-to core $PROJECT/build/benchmark \
-      $MESHES/mesh_2D_coarse_0.03_fine_0.01-r\$level.msh 0.01 $N_STEPS \
+      $PROJECT/mesh/mesh_2D_coarse_\$mesh.msh 0.01 $N_STEPS \
       > ../weak-n\$n.log 2>&1 || status=1
+    n=\$((4 * n))
   done
   exit \$status"
 status=$?

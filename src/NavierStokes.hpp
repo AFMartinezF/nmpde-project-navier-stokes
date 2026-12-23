@@ -56,11 +56,10 @@ using namespace dealii;
 /**
  * Class managing the differential problem.
  */
+template <int dim>
 class NavierStokes
 {
 public:
-  // Physical dimension (2D, 3D)
-  static constexpr unsigned int dim = 2;
 
   // Geometry parameters
   static constexpr types::boundary_id cylinder_id = 5;
@@ -68,14 +67,14 @@ public:
   static constexpr double H = 0.41; // Channel height
 
   // Inlet velocity parameters
-  static constexpr double Um    = 1.5; // Maximum inlet velocity
-  static constexpr double U_ref = (2.0 / 3.0) * Um;
+static constexpr double Um = (dim == 2) ? 1.5 : 2.25;
+static constexpr double U_ref = (dim == 2) ? ((2.0 / 3.0) * Um) : ((4.0 / 9.0) * Um);
 
   // Reference Reynolds number (constant viscosity)
   double reference_reynolds() const { return U_ref * D / nu(Point<dim>()); }
 
   // Constructor.
-  NavierStokes(const std::string  &mesh_file_name_,
+  NavierStokes<dim>(const std::string  &mesh_file_name_,
                     const unsigned int &r_,
                     const double &T_,
                     const double &dt_,
@@ -170,12 +169,16 @@ protected:
   {
   public:
     InletVelocity(const double t_) : Function<dim>(dim + 1), t(t_) {}
-
     double value(const Point<dim> &p, const unsigned int component) const override
     {
-      if (component == 0)
-        return 4.0 * Um * p[1] * (H - p[1]) * sin(M_PI * t / 8) / (H * H);
-      return 0.0;
+      if (component != 0)
+        return 0.0;
+
+      if constexpr (dim == 2)
+        return 4.0 * Um * p[1] * (H - p[1]) * std::sin(M_PI * t / 8.0) / (H * H);
+      else
+        return 16.0 * Um * p[1] * (H - p[1]) * p[2] * (H - p[2]) *
+              std::sin(M_PI * t / 8.0) / (H * H * H * H);
     }
   private:
   const double t;

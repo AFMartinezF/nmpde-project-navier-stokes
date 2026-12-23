@@ -1,7 +1,8 @@
 #include "NavierStokes.hpp"
 
+template <int dim>
 void
-NavierStokes::setup()
+NavierStokes<dim>::setup()
 {
   dealii::TimerOutput::Scope timer_section(timer, "setup");
 
@@ -149,9 +150,9 @@ NavierStokes::setup()
   }
 }
 
-
+template <int dim>
 void
-NavierStokes::assemble()
+NavierStokes<dim>::assemble()
 {
   dealii::TimerOutput::Scope timer_section(timer, "assemble constant matrices");
 
@@ -292,8 +293,9 @@ NavierStokes::assemble()
   }
 }
 
+template <int dim>
 void
-NavierStokes::assemble_time_step(const unsigned int time_step)
+NavierStokes<dim>::assemble_time_step(const unsigned int time_step)
 {
   timer.enter_subsection("assemble transport");
 
@@ -420,6 +422,13 @@ NavierStokes::assemble_time_step(const unsigned int time_step)
   boundary_functions[4] = &zero;
   boundary_functions[5] = &zero;
 
+  if constexpr (dim == 3)
+  {
+    // Match the front/back wall physical surface tags in your 3D .msh file
+    boundary_functions[6] = &zero;
+    boundary_functions[7] = &zero;
+  }
+
   std::map<types::global_dof_index, double> boundary_values;
   VectorTools::interpolate_boundary_values(dof_handler,
                                            boundary_functions,
@@ -432,8 +441,9 @@ NavierStokes::assemble_time_step(const unsigned int time_step)
   timer.leave_subsection();
 }
 
+template <int dim>
 void
-NavierStokes::select_preconditioner_and_solve(
+NavierStokes<dim>::select_preconditioner_and_solve(
     SolverGMRES<TrilinosWrappers::MPI::BlockVector> &solver)
 {
   switch (preconditioner_type)
@@ -555,8 +565,9 @@ NavierStokes::select_preconditioner_and_solve(
   }
 }
 
+template <int dim>
 void
-NavierStokes::solve_time_step(const unsigned int time_step)
+NavierStokes<dim>::solve_time_step(const unsigned int time_step)
 {
   // Assemble the linear system.
   assemble_time_step(time_step);
@@ -584,8 +595,9 @@ NavierStokes::solve_time_step(const unsigned int time_step)
 }
 
 // Function for computing forces on the cylinder boundary
-Tensor<1, NavierStokes::dim>
-NavierStokes::compute_forces(const types::boundary_id cylinder_id) const
+template <int dim>
+Tensor<1, dim>
+NavierStokes<dim>::compute_forces(const types::boundary_id cylinder_id) const
 {
   // Initialize total force to zero.
   Tensor<1, dim> forces;
@@ -671,8 +683,9 @@ NavierStokes::compute_forces(const types::boundary_id cylinder_id) const
   return forces;
 }
 
+template <int dim>
 void
-NavierStokes::output_forces(const unsigned int time_step) const
+NavierStokes<dim>::output_forces(const unsigned int time_step) const
 {
   dealii::TimerOutput::Scope timer_section(timer, "forces");
 
@@ -686,8 +699,9 @@ NavierStokes::output_forces(const unsigned int time_step) const
   const double FL = forces[1];
 
   // Calculate drag and lift coefficients.
-  const double CD = FD / (U_ref * U_ref * D);
-  const double CL = FL / (U_ref * U_ref * D);
+  const double ref_area = (dim == 2) ? D : (D * H);
+  const double CD = FD / (U_ref * U_ref * ref_area);
+  const double CL = FL / (U_ref * U_ref * ref_area);
 
   // Only the process 0 writes the file
   if (dealii::Utilities::MPI::this_mpi_process(MPI_COMM_WORLD) == 0){
@@ -711,8 +725,9 @@ NavierStokes::output_forces(const unsigned int time_step) const
   pcout << "  CD = " << CD << ", CL = " << CL << std::endl;
 }
 
+template <int dim>
 void
-NavierStokes::solve()
+NavierStokes<dim>::solve()
 {
   pcout << "===============================================" << std::endl;
 
@@ -743,8 +758,9 @@ NavierStokes::solve()
   }
 }
 
+template <int dim>
 void
-NavierStokes::output(const unsigned int &time_step) const
+NavierStokes<dim>::output(const unsigned int &time_step) const
 {
   dealii::TimerOutput::Scope timer_section(timer, "output");
 
@@ -782,3 +798,6 @@ NavierStokes::output(const unsigned int &time_step) const
 
   pcout << "Output written to " << pvtu_name << std::endl;
 }
+
+template class NavierStokes<2>;
+template class NavierStokes<3>;

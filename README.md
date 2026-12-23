@@ -60,13 +60,13 @@ chmod +x mesh_gen/generate_mesh.sh
 ### Generate 3D meshes
 
 ```bash
-make -f mesh_gen/Makefile mesh DIM=3 PAIRS="2.0 0.2 3.0 0.3 4.0 0.4"
+make -f mesh_gen/Makefile mesh DIM=3 PAIRS=0.02 0.002 0.03 0.003"
 ```
 
 ### Generate 2D meshes
 
 ```bash
-make -f mesh_gen/Makefile mesh DIM=2 PAIRS="2.0 0.2 3.0 0.3"
+make -f mesh_gen/Makefile mesh DIM=2 PAIRS=0.02 0.002 0.03 0.003"
 ```
 
 Each pair specifies `lc_coarse` followed by `lc_fine`.
@@ -83,11 +83,11 @@ mesh_<DIM>D_coarse_<lc_coarse>_fine_<lc_fine>.msh
 make -f mesh_gen/Makefile clean
 ```
 
-For reference, the whole structure is 41x220x41 (x, y, z). lc_fine is the distance between each mesh point (x, y) around the circle/cylinder. the lc_coarse is the distance of mesh points around the rectangle/box and on cylinder's z-axis.
+For reference, the whole structure is 0.41x2.20x0.41 (x, y, z). lc_fine is the distance between each mesh point (x, y) around the circle/cylinder. the lc_coarse is the distance of mesh points around the rectangle/box and on cylinder's z-axis.
 
 ### Visual example:
 
-This is a 2D mesh with lc_fine=0.2 and lc_coarse=2.0
+This is a 2D mesh with lc_fine=0.002 and lc_coarse=0.02
 
 ![alt text](readme/2dmesh.png)
 

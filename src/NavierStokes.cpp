@@ -76,10 +76,14 @@ void NavierStokes<dim>::setup(){
   std::cout << "Initializing the linear system" << std::endl;
   std::cout << "  Initializing the sparsity pattern" << std::endl;
 
-  // All the components are coupled, except pressure with pressure
+  // Each velocity component is coupled only with itself and with the pressure, the other entries
+  // are always zero and are not stored
+  // Warning, a symmetric gradient in the viscous term or a Newton linearization of the transport
+  // term would couple the velocity components, then change this table and the transport loop
   dealii::Table<2, dealii::DoFTools::Coupling> coupling(dim + 1, dim + 1);
-  coupling.fill(dealii::DoFTools::always);
-  coupling[dim][dim] = dealii::DoFTools::none;
+  coupling.fill(dealii::DoFTools::none);
+  for (unsigned int c = 0; c < dim; ++c)
+    coupling[c][c] = coupling[c][dim] = coupling[dim][c] = dealii::DoFTools::always;
 
   dealii::BlockDynamicSparsityPattern dynamic_pattern(dofs_per_block, dofs_per_block);
   dealii::DoFTools::make_sparsity_pattern(dof_handler, coupling, dynamic_pattern);
@@ -261,15 +265,18 @@ void NavierStokes<dim>::assemble_time_step(const unsigned int time_step){
       const dealii::Tensor<1, dim> &z      = z_values[q];
 
       for (unsigned int i = 0; i < dofs_per_cell; ++i){
+        // Each shape function has only one nonzero component, the pressure ones do not contribute
+        const unsigned int component_i = fe->system_to_component_index(i).first;
+        if (component_i == dim) continue;
+
         const dealii::Tensor<1, dim> v      = fe_values[velocity].value(i, q);
         const dealii::Tensor<2, dim> grad_v = fe_values[velocity].gradient(i, q);
 
-        // Transport matrix
-        for (unsigned int j = 0; j < dofs_per_cell; ++j){
-          const dealii::Tensor<2, dim> grad_u = fe_values[velocity].gradient(j, q);
-          cell_transport(i, j) +=
-            theta * dealii::scalar_product(grad_u * z, v) * fe_values.JxW(q);
-        }
+        // Transport matrix, only the pairs with the same velocity component are nonzero
+        const double v_i = theta * fe_values.shape_value(i, q) * fe_values.JxW(q);
+        for (unsigned int j = 0; j < dofs_per_cell; ++j)
+          if (fe->system_to_component_index(j).first == component_i)
+            cell_transport(i, j) += (fe_values.shape_grad(j, q) * z) * v_i;
 
         // Old forcing term
         cell_rhs(i) += (1 - theta) * f_old_loc * v * fe_values.JxW(q);

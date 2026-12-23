@@ -83,7 +83,8 @@ public:
                     const std::function<double(const Point<dim> &)> &nu_,
                     const std::function<Tensor<1, dim>(const Point<dim> &)> &f_,
                     const Function<dim> &u0_,
-                    const Preconditioners::Type preconditioner_type_)
+                    const Preconditioners::Type preconditioner_type_,
+                    const std::string &output_dir_ = ".")
     : mesh_file_name(mesh_file_name_)
     , r(r_)
     , T(T_)
@@ -93,6 +94,7 @@ public:
     , f(f_)
     , u0(u0_)
     , preconditioner_type(preconditioner_type_)
+    , output_dir(output_dir_)
   {}
 
   // Initialization.
@@ -164,6 +166,9 @@ protected:
 
   // Selected preconditioner.
   const Preconditioners::Type preconditioner_type;
+
+  // Directory where the vtu, pvd and forces.csv files are written, it is created if missing
+  const std::string output_dir;
 
   // Inflow boundary function
   class InletVelocity : public Function<dim>

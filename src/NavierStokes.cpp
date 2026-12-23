@@ -5,6 +5,12 @@ NavierStokes::setup()
 {
   dealii::TimerOutput::Scope timer_section(timer, "setup");
 
+  // Process 0 creates the output directory, the others wait until it exists
+  if (dealii::Utilities::MPI::this_mpi_process(MPI_COMM_WORLD) == 0){
+    std::filesystem::create_directories(output_dir);
+  }
+  MPI_Barrier(MPI_COMM_WORLD);
+
   pcout << "===============================================" << std::endl;
 
   // Create the mesh.
@@ -692,7 +698,8 @@ NavierStokes::output_forces(const unsigned int time_step) const
   // Only the process 0 writes the file
   if (dealii::Utilities::MPI::this_mpi_process(MPI_COMM_WORLD) == 0){
     // Create a new CSV file on the first time step, append results on subsequent time steps.
-    std::ofstream force_file("forces.csv", time_step == 1 ? std::ios::trunc : std::ios::app);
+    const std::string force_path = output_dir + "/forces.csv";
+    std::ofstream force_file(force_path, time_step == 1 ? std::ios::trunc : std::ios::app);
 
     AssertThrow(force_file.is_open(), ExcMessage("Could not open forces.csv"));
 
@@ -772,11 +779,11 @@ NavierStokes::output(const unsigned int &time_step) const
   const std::filesystem::path mesh_path(mesh_file_name);
   const std::string base_name = "output-" + mesh_path.stem().string();
   const std::string pvtu_name =
-    data_out.write_vtu_with_pvtu_record("./", base_name, time_step, MPI_COMM_WORLD, 5);
+    data_out.write_vtu_with_pvtu_record(output_dir + "/", base_name, time_step, MPI_COMM_WORLD, 5);
 
   times_and_names.emplace_back(time, pvtu_name);
   if (dealii::Utilities::MPI::this_mpi_process(MPI_COMM_WORLD) == 0){
-    std::ofstream pvd_output(base_name + ".pvd");
+    std::ofstream pvd_output(output_dir + "/" + base_name + ".pvd");
     DataOutBase::write_pvd_record(pvd_output, times_and_names);
   }
 

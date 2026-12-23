@@ -20,13 +20,11 @@ exec > "$OUTDIR/run.log" 2>&1
 echo "Job $PBS_JOBID on $(hostname), started $(date)"
 cd "$OUTDIR"
 
-# Connect mesh directory to results directory with a symolic link
-ln -sfn "$PROJECT/mesh" "$PROJECT/results/mesh"
-
 # Starts the container, compiles the code, and executes it. Exit code saved in $status
 apptainer exec --cleanenv ~/amsc_mk_2025.sif bash -c \
   "source /u/sw/etc/profile.d/mk.sh && module load gcc-glibc dealii && mkdir -p $PROJECT/build && 
-  cd $PROJECT/build && cmake .. && make && cd $OUTDIR && $PROJECT/build/execute"
+  cd $PROJECT/build && cmake .. && make && cd $OUTDIR &&
+  $PROJECT/build/execute $PROJECT/mesh/navierStokes2D.msh $OUTDIR"
 status=$?
 
 # Prints exit code and send it to PBS 

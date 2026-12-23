@@ -8,8 +8,8 @@
 // Runs a few time steps on a given mesh and prints how long each part of the solver takes
 // Usage: ./benchmark mesh_file dt n_steps
 int main(int argc, char *argv[]){
-  // Initialize MPI, with 1 thread per process
-  dealii::Utilities::MPI::MPI_InitFinalize mpi_init(argc, argv, 1);
+  // Use a single thread, so the timings are a true serial reference
+  dealii::MultithreadInfo::set_thread_limit(1);
 
   constexpr unsigned int dim = DIM;
 

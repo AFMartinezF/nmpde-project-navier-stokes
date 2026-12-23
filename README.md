@@ -18,7 +18,7 @@ Mesh files should not be uploaded to the repository. If applicable, upload `gmsh
 │   ├── execute.cpp             full 2D simulation
 │   └── benchmark.cpp           a few time steps, for profiling and scaling tests
 ├── mesh_gen/             gmsh geometries (2d.geo, 3d.geo) and a Makefile to generate meshes
-├── build.sh              cluster build: MPI version, serial reference and refined meshes
+├── build.sh              cluster build: code and benchmark meshes
 ├── jobs/                 PBS job scripts
 ├── plotting/             Python scripts for plotting 
 └── readme/               images used in this file
@@ -51,7 +51,7 @@ make -f mesh_gen/Makefile mesh DIM=3 PAIRS="0.1 0.05 0.08 0.04"
 
 ## Compiling
 
-To execute the code, you need CMake, an MPI compiler, Boost (>=1.72) and deal.II (>=9.3.1) built with MPI and Trilinos. These could be installed directly on your system, or you can use the Apptainer container `amsc_mk_2025.sif` used on the course labs:
+To execute the code, you need CMake, an MPI compiler, Boost (>=1.72) and deal.II (>=9.3.1) built with UMFPACK and Trilinos. The code is serial, the MPI compiler is only needed because deal.II is built with MPI. These could be installed directly on your system, or you can use the Apptainer container `amsc_mk_2025.sif` used on the course labs:
 
 ```bash
 $ apptainer shell /path/to/amsc_mk_2025.sif
@@ -76,7 +76,7 @@ $ ./build/execute [mesh_file] [output_dir]
 ```
 
 ### `benchmark`
-Solves the same 2D problem for a few time steps and prints the wall time of each section. It is the MPI code, without `mpirun` it uses 1 process. The output files are saved in the current directory.
+Solves the same 2D problem for a few time steps and prints the wall time of each section. The code is serial and uses 1 thread, set `OMP_NUM_THREADS=1` so the linear algebra libraries do the same. The output files are saved in the current directory.
 ```bash
 $ mkdir -p results/benchmark && cd results/benchmark
 $ ../../build/benchmark ../../mesh/mesh_2D_coarse_0.03_fine_0.01.msh 0.01 10

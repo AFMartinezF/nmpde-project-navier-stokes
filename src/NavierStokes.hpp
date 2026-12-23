@@ -3,14 +3,10 @@
 
 #include "Preconditioners.hpp"
 
-#include <deal.II/base/conditional_ostream.h>
-#include <deal.II/base/index_set.h>
-#include <deal.II/base/mpi.h>
+#include <deal.II/base/multithread_info.h>
 #include <deal.II/base/quadrature_lib.h>
 #include <deal.II/base/table.h>
 #include <deal.II/base/timer.h>
-
-#include <deal.II/distributed/fully_distributed_tria.h>
 
 #include <deal.II/dofs/dof_handler.h>
 #include <deal.II/dofs/dof_renumbering.h>
@@ -21,16 +17,12 @@
 #include <deal.II/fe/fe_values.h>
 
 #include <deal.II/grid/grid_in.h>
-#include <deal.II/grid/grid_tools.h>
 #include <deal.II/grid/tria.h>
-#include <deal.II/grid/tria_description.h>
 
+#include <deal.II/lac/block_sparse_matrix.h>
 #include <deal.II/lac/block_sparsity_pattern.h>
+#include <deal.II/lac/block_vector.h>
 #include <deal.II/lac/solver_gmres.h>
-#include <deal.II/lac/trilinos_block_sparse_matrix.h>
-#include <deal.II/lac/trilinos_parallel_block_vector.h>
-#include <deal.II/lac/trilinos_sparse_matrix.h>
-#include <deal.II/lac/trilinos_vector.h>
 
 #include <deal.II/numerics/data_out.h>
 #include <deal.II/numerics/matrix_tools.h>
@@ -95,8 +87,7 @@ public:
   void solve_time_step(const unsigned int time_step);
 
   // Build the selected preconditioner and solve the linear system with it
-  void select_preconditioner_and_solve(
-    dealii::SolverGMRES<dealii::TrilinosWrappers::MPI::BlockVector> &solver);
+  void select_preconditioner_and_solve(dealii::SolverGMRES<dealii::BlockVector<double>> &solver);
 
   // Advance in time from 0 to T
   void solve();
@@ -111,12 +102,8 @@ public:
   void output_forces(const unsigned int time_step) const;
 
 protected:
-  // Prints only on process 0, so the messages are not repeated by every process
-  dealii::ConditionalOStream pcout{
-    std::cout, dealii::Utilities::MPI::this_mpi_process(MPI_COMM_WORLD) == 0};
-
   // Measures the wall time of each section, prints a summary table when the program ends
-  mutable dealii::TimerOutput timer{MPI_COMM_WORLD, pcout, dealii::TimerOutput::summary,
+  mutable dealii::TimerOutput timer{std::cout, dealii::TimerOutput::summary,
                                     dealii::TimerOutput::wall_times};
 
   // Name of the mesh
@@ -165,11 +152,11 @@ protected:
 
   // Call GMRES with a preconditioner that is already initialized
   template <typename PreconditionerType>
-  void solve_with(dealii::SolverGMRES<dealii::TrilinosWrappers::MPI::BlockVector> &solver,
+  void solve_with(dealii::SolverGMRES<dealii::BlockVector<double>> &solver,
                   const PreconditionerType &preconditioner);
 
-  // Mesh, each process stores only its own part
-  dealii::parallel::fullydistributed::Triangulation<dim> mesh{MPI_COMM_WORLD};
+  // Mesh
+  dealii::Triangulation<dim> mesh;
 
   // Velocity finite element space
   std::unique_ptr<dealii::FiniteElement<dim>> fe_vel;
@@ -192,37 +179,33 @@ protected:
   // Number of velocity DoFs and number of pressure DoFs
   std::vector<dealii::types::global_dof_index> dofs_per_block;
 
-  // DoFs owned by this process, and DoFs it needs to read, for velocity and pressure
-  std::vector<dealii::IndexSet> block_owned_dofs;
-  std::vector<dealii::IndexSet> block_relevant_dofs;
-
   // Sparsity pattern
-  dealii::TrilinosWrappers::BlockSparsityPattern sparsity_pattern;
+  dealii::BlockSparsityPattern sparsity_pattern;
 
   // Time independent part of the system matrix (mass and stiffness terms)
-  dealii::TrilinosWrappers::BlockSparseMatrix const_system_matrix;
+  dealii::BlockSparseMatrix<double> const_system_matrix;
 
   // Time independent part of the right-hand side (forcing term)
-  dealii::TrilinosWrappers::MPI::BlockVector const_system_rhs;
+  dealii::BlockVector<double> const_system_rhs;
 
   // Transport matrix
-  dealii::TrilinosWrappers::BlockSparseMatrix transport_matrix;
+  dealii::BlockSparseMatrix<double> transport_matrix;
 
   // System matrix
-  dealii::TrilinosWrappers::BlockSparseMatrix system_matrix;
+  dealii::BlockSparseMatrix<double> system_matrix;
 
   // System right-hand side
-  dealii::TrilinosWrappers::MPI::BlockVector system_rhs;
+  dealii::BlockVector<double> system_rhs;
 
   // System solution
-  dealii::TrilinosWrappers::MPI::BlockVector solution;
+  dealii::BlockVector<double> solution;
 
   // Solutions of the two previous time steps
-  dealii::TrilinosWrappers::MPI::BlockVector solution_old;
-  dealii::TrilinosWrappers::MPI::BlockVector solution_two_old;
+  dealii::BlockVector<double> solution_old;
+  dealii::BlockVector<double> solution_two_old;
 
   // Scaled inverse lumped velocity mass matrix for aYosida
-  dealii::TrilinosWrappers::MPI::Vector yosida_weights;
+  dealii::Vector<double> yosida_weights;
 
   // Time and file name of each output, used to write the pvd file
   mutable std::vector<std::pair<double, std::string>> times_and_names;

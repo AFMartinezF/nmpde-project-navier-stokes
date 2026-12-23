@@ -5,7 +5,7 @@
 #PBS -l walltime=00:20:00
 #PBS -j oe
 
-# Time per section of the MPI code with 1 process, on three meshes of increasing size
+# Time per section of the serial code, on three meshes of increasing size
 # Submit from the project root, after ./build.sh:  qsub jobs/serial.pbs
 
 PROJECT="$PBS_O_WORKDIR"

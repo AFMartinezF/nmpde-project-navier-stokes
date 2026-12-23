@@ -15,7 +15,21 @@
 #include <ml_MultiLevelPreconditioner.h>
 #include <umfpack.h>
 
+#include <chrono>
+#include <map>
+#include <string_view>
 #include <vector>
+
+// Seconds spent in each small part of the solver, TimerOutput is too slow to measure them
+inline std::map<std::string_view, double> part_seconds;
+
+// Add to a part the time since the previous call of this function
+inline void add_time_to(const std::string_view part){
+  static std::chrono::steady_clock::time_point last = std::chrono::steady_clock::now();
+  const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+  part_seconds[part] += std::chrono::duration<double>(now - last).count();
+  last = now;
+}
 
 // The system matrix has the blocks [F, Bt; B, 0], each preconditioner approximates its inverse
 // S is computed only in the first time step and reused in the next ones, its changes are very small
@@ -127,18 +141,24 @@ namespace Preconditioners {
     }
 
     void vmult(dealii::BlockVector<double> &dst, const dealii::BlockVector<double> &src) const {
+      add_time_to("other");
+
       // 1. u* = F^{-1} r_u
       prec_F.vmult(dst.block(0), src.block(0));
+      add_time_to("ILU solves");
 
       // 2. dp = S^{-1} (B u* - r_p)
       B->vmult(tmp_p, dst.block(0));
       tmp_p -= src.block(1);
+      add_time_to("B and Bt products");
       prec_S.vmult(dst.block(1), tmp_p);
+      add_time_to("LU solves");
 
       // 3. u = u* - D^{-1} B^T dp
       Bt->vmult(tmp_u, dst.block(1));
       tmp_u.scale(Dinv);
       dst.block(0) -= tmp_u;
+      add_time_to("B and Bt products");
     }
 
   private:

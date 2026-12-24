@@ -1,14 +1,15 @@
 #!/bin/bash
 #PBS -N ns-serial
-#PBS -q cpu
-#PBS -l select=1:ncpus=2:mem=8gb
-#PBS -l walltime=01:00:00
+#PBS -q scalability
+#PBS -l select=1:ncpus=112:mem=8gb:host=gpu01
+#PBS -l walltime=00:30:00
 #PBS -j oe
 # -j oe Merge stdout and stderr into one file
 
 # Measures the serial time T* and the time of each section, on a 2D and a 3D mesh
-# It shares the node with other jobs, they can slow down the solver and change the times
-# For the final T* reserve a whole node, with  -q scalability  and  ncpus=112  (30 minutes maximum)
+# T* is the total time of the table at the end of each log
+# It reserves the whole node, so other jobs can not slow down the solver
+# To use another node change  host=gpu01  above, the parallel runs must use the same node
 # Generate the meshes first, from the project root:
 #   make -f mesh_gen/Makefile mesh DIM=2 PAIRS="0.015 0.005"
 #   make -f mesh_gen/Makefile mesh DIM=3 PAIRS="0.06 0.03"
@@ -31,6 +32,9 @@ exec > "$OUTDIR/run.log" 2>&1
 echo "Job $PBS_JOBID on $(hostname), started $(date)"
 lscpu
 
+# Write the node at the top of the two logs
+echo "Node: $(hostname -s)" | tee "$OUTDIR/serial-2D.log" > "$OUTDIR/serial-3D.log"
+
 # Starts the container, compiles the code, and runs the two cases at the same time
 # Each case uses 1 thread
 apptainer exec --cleanenv ~/amsc_mk_2025.sif bash -c "
@@ -38,10 +42,10 @@ apptainer exec --cleanenv ~/amsc_mk_2025.sif bash -c "
   export OMP_NUM_THREADS=1
   cmake -S $PROJECT -B $PROJECT/build && make -C $PROJECT/build -j2 || exit 1
   cd $OUTDIR/2D && $PROJECT/build/benchmark \
-    $PROJECT/mesh/mesh_2D_coarse_0.015_fine_0.005.msh $DT $STEPS_2D > ../serial-2D.log 2>&1 &
+    $PROJECT/mesh/mesh_2D_coarse_0.015_fine_0.005.msh $DT $STEPS_2D >> ../serial-2D.log 2>&1 &
   pid_2D=\$!
   cd $OUTDIR/3D && $PROJECT/build/benchmark_3d \
-    $PROJECT/mesh/mesh_3D_coarse_0.06_fine_0.03.msh $DT $STEPS_3D > ../serial-3D.log 2>&1 &
+    $PROJECT/mesh/mesh_3D_coarse_0.06_fine_0.03.msh $DT $STEPS_3D >> ../serial-3D.log 2>&1 &
   pid_3D=\$!
   status=0
   wait \$pid_2D || status=1

@@ -27,14 +27,11 @@ PARTS = {"assemble transport": [("shape functions", "Shape functions"),
          "GMRES solve": [("system matrix products", "Products with the system matrix"),
                          ("ILU solves", "Preconditioner: ILU of F"),
                          ("LU solves", "Preconditioner: LU of S"),
-                         ("B and Bt products", "Preconditioner: products with B, Bᵀ")]}
+                         ("B and Bt products", "Preconditioner: products with B, Bᵀ"),
+                         ("orthogonalization", "Orthogonalization and vectors")]}
 
 # Shares smaller than this do not have space for a label inside the bar
 MIN_LABEL = 4.0
-
-
-def format_time(seconds):
-    return f"{seconds:.0f} s" if seconds < 120 else f"{seconds / 60:.1f} min"
 
 
 # One panel for each case, one bar for each part, with the section colors of the first plot
@@ -45,16 +42,11 @@ def plot_parts(cases, folder):
         y, ticks, labels = 0, [], []
         for section, label, color, _ in SECTIONS[:2]:
             bars = [(text, parts[key]) for key, text in PARTS[section]]
-            # The time of GMRES that is not in the other parts is the work with its vectors
-            if section == "GMRES solve":
-                rest = run[section] - sum(seconds for _, seconds in bars)
-                bars.append(("Orthogonalization and vectors", rest))
             section_share = 100 * run[section] / run["total"]
             ax.text(0.4, y, f"{label}, {section_share:.0f}%", va="center", color=INK, fontsize=11,
                     fontweight="bold")
-            for text, seconds in bars:
+            for text, share in bars:
                 y += 1
-                share = 100 * seconds / run["total"]
                 ax.barh(y, share, height=0.7, color=color)
                 ax.text(share + 0.6, y, f"{share:.1f}%", va="center", color=INK, fontsize=11)
                 ticks.append(y)
@@ -89,7 +81,9 @@ def main():
         shares = [100 * run[name] / run["total"] for name, *_ in SECTIONS]
         text = path.read_text()
         steps = text.count("GMRES iterations")
-        parts = {name: float(s) for name, s in re.findall(r"  part (.+) = ([\d.e+-]+) s", text)}
+        parts = {name: float(share) for name, share in
+                 re.findall(r"^  part (.+?) +[\d.]+ s +([\d.]+)%", text, re.M)}
+        node = re.search(r"^Node: (.+)", text)
         if parts:
             cases.append((f"{case}, {run['dofs']:,} DoFs", run, parts))
         bars.append({"name": f"{case}\n{run['dofs']:,} DoFs\n{steps} time steps",
@@ -111,12 +105,13 @@ def main():
 
     # Total time at the end of each bar
     for y, bar in enumerate(bars):
-        ax.text(101, y, format_time(bar["total"]), va="center", color=INK, fontsize=12)
+        ax.text(101, y, f"T* = {bar['total']:.0f} s", va="center", color=INK, fontsize=12)
 
-    ax.set_title("Where the serial solver spends its time", loc="left", color=INK, fontsize=14,
+    title = "Where the serial solver spends its time" + (f", {node.group(1)}" if node else "")
+    ax.set_title(title, loc="left", color=INK, fontsize=14,
                  fontweight="bold")
     ax.set_yticks(range(len(bars)), [bar["name"] for bar in bars], fontsize=11, color=INK)
-    ax.set_xlim(0, 112)
+    ax.set_xlim(0, 116)
     ax.set_ylim(len(bars) - 0.6, -0.4)
     ax.set_xticks([])
     ax.tick_params(length=0)

@@ -29,6 +29,7 @@
 #include <deal.II/numerics/vector_tools.h>
 
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>

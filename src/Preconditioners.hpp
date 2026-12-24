@@ -141,7 +141,7 @@ namespace Preconditioners {
     }
 
     void vmult(dealii::BlockVector<double> &dst, const dealii::BlockVector<double> &src) const {
-      add_time_to("other");
+      add_time_to("orthogonalization");
 
       // 1. u* = F^{-1} r_u
       prec_F.vmult(dst.block(0), src.block(0));

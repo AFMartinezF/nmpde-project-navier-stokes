@@ -13,9 +13,6 @@ import matplotlib.pyplot as plt
 COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
 GRAY = "#666666"
 
-# One-time or file writing sections, not counted in the solver time
-EXCLUDED = ["setup", "output"]
-
 
 def read_log(path):
     text = path.read_text()
@@ -30,8 +27,6 @@ def read_log(path):
     run["dofs"] = int(re.search(r"Number of DoFs = (\d+)", text).group(1))
     run["gmres_iterations"] = sum(int(n) for n in re.findall(r"(\d+) GMRES iterations", text))
     run["total"] = float(total.group(1))
-    excluded_time = sum(sections.get(name, 0.0) for name in EXCLUDED)
-    run["solver"] = round(run["total"] - excluded_time, 6)
     return {**run, **sections}
 
 
@@ -58,12 +53,12 @@ def finish(fig, axes, processes, path):
 
 def plot_strong(runs, serial, sections, folder):
     processes = [run["processes"] for run in runs]
-    times = [run["solver"] for run in runs]
+    times = [run["total"] for run in runs]
     fig, axes = make_axes(f"Strong scaling, {runs[0]['dofs']:,} DoFs", 3)
 
     references = [("T1 / Tp (MPI code on 1 process)", times[0])]
     if serial:
-        references.append(("T* / Tp (original serial code)", serial["solver"]))
+        references.append(("T* / Tp (original serial code)", serial["total"]))
     for (label, reference), color in zip(references, COLORS):
         speedup = [reference / time for time in times]
         efficiency = [s / p for s, p in zip(speedup, processes)]
@@ -77,7 +72,7 @@ def plot_strong(runs, serial, sections, folder):
     axes[1].set_ylim(bottom=0)
     axes[1].set_title("Efficiency")
 
-    for name, color in zip([name for name in sections if name not in EXCLUDED], COLORS):
+    for name, color in zip(sections, COLORS):
         axes[2].plot(processes, [run[name] for run in runs], "o-", color=color, linewidth=2,
                      label=name)
     axes[2].set_yscale("log")
@@ -87,12 +82,12 @@ def plot_strong(runs, serial, sections, folder):
 
 def plot_weak(runs, folder):
     processes = [run["processes"] for run in runs]
-    times = [run["solver"] for run in runs]
+    times = [run["total"] for run in runs]
     iteration_times = [run["GMRES solve"] / run["gmres_iterations"] for run in runs]
     dofs_per_process = runs[0]["dofs"] // processes[0]
     fig, axes = make_axes(f"Weak scaling, about {dofs_per_process:,} DoFs per process", 2)
 
-    for label, values, color in [("Solver time", times, COLORS[0]),
+    for label, values, color in [("Total time", times, COLORS[0]),
                                  ("Time per GMRES iteration", iteration_times, COLORS[1])]:
         axes[0].plot(processes, [values[0] / value for value in values], "o-", color=color,
                      linewidth=2, label=label)
@@ -128,7 +123,7 @@ def main():
     weak = [run for run in runs if run["test"] == "weak"]
     serial = next((run for run in runs if run["test"] == "strong-serial"), None)
     if strong and strong[0]["processes"] == 1:
-        plot_strong(strong, serial, list(strong[0])[6:], folder)
+        plot_strong(strong, serial, list(strong[0])[5:], folder)
     if weak and weak[0]["processes"] == 1:
         plot_weak(weak, folder)
 

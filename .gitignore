@@ -57,3 +57,6 @@ commands.txt
 #Meshes
 mesh/*.msh
 mesh/*.msh2
+
+# Python cache
+__pycache__/

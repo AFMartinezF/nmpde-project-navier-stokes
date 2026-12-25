@@ -3,6 +3,7 @@
 template <int dim>
 void NavierStokes<dim>::setup(){
   dealii::TimerOutput::Scope timer_section(timer, "setup");
+  add_time_to("other");
 
   std::filesystem::create_directories(output_dir);
 
@@ -248,16 +249,20 @@ void NavierStokes<dim>::assemble_time_step(const unsigned int time_step){
   transport_matrix = 0.0;
   system_rhs       = 0.0;
 
+  add_time_to("other");
+
   // Compute the transport matrix and the time-dependent right-hand side
   for (const typename dealii::DoFHandler<dim>::active_cell_iterator &cell :
        dof_handler.active_cell_iterators()){
     fe_values.reinit(cell);
+    add_time_to("shape functions");
     cell_transport = 0.0;
     cell_rhs       = 0.0;
 
     fe_values[velocity].get_function_values(solution_old, w_values);
     fe_values[velocity].get_function_gradients(solution_old, w_grad_values);
     fe_values[velocity].get_function_values(interpolated_transport, z_values);
+    add_time_to("old solution");
 
     for (unsigned int q = 0; q < n_q; ++q){
       const double nu_loc                    = nu(fe_values.quadrature_point(q));
@@ -296,10 +301,13 @@ void NavierStokes<dim>::assemble_time_step(const unsigned int time_step){
       }
     }
 
+    add_time_to("local matrix and rhs");
+
     cell->get_dof_indices(dof_indices);
 
     transport_matrix.add(dof_indices, cell_transport);
     system_rhs.add(dof_indices, cell_rhs);
+    add_time_to("global matrix and rhs");
   }
 
   timer.leave_subsection();
@@ -347,7 +355,19 @@ void NavierStokes<dim>::solve_with(
   dealii::SolverGMRES<dealii::BlockVector<double>> &solver,
   const PreconditionerType &preconditioner){
   dealii::TimerOutput::Scope timer_section(timer, "GMRES solve");
-  solver.solve(system_matrix, solution, system_rhs, preconditioner);
+
+  // The system matrix, it also measures the time of its products
+  struct TimedMatrix {
+    const dealii::BlockSparseMatrix<double> &matrix;
+    void vmult(dealii::BlockVector<double> &dst, const dealii::BlockVector<double> &src) const {
+      add_time_to("orthogonalization");
+      matrix.vmult(dst, src);
+      add_time_to("system matrix products");
+    }
+  };
+  add_time_to("other");
+  solver.solve(TimedMatrix{system_matrix}, solution, system_rhs, preconditioner);
+  add_time_to("orthogonalization");
 }
 
 template <int dim>
@@ -517,6 +537,15 @@ void NavierStokes<dim>::solve(){
 
     if (time_step % output_every == 0) output(time_step);
   }
+
+  // Print the seconds and the percentage of the total time of each part
+  add_time_to("other");
+  double total = 0.0;
+  for (const std::pair<const std::string_view, double> &part : part_seconds) total += part.second;
+  for (const std::pair<const std::string_view, double> &part : part_seconds)
+    if (part.first != "other")
+      std::printf("  part %-22s %8.2f s %5.1f%%\n", part.first.data(), part.second,
+                  100.0 * part.second / total);
 }
 
 template <int dim>

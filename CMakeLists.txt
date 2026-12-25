@@ -13,3 +13,9 @@ deal_ii_setup_target(execute)
 add_executable(benchmark src/benchmark.cpp)
 target_link_libraries(benchmark NavierStokes)
 deal_ii_setup_target(benchmark)
+
+# Same source compiled for the 3D problem
+add_executable(benchmark_3d src/benchmark.cpp)
+target_compile_definitions(benchmark_3d PRIVATE DIM=3)
+target_link_libraries(benchmark_3d NavierStokes)
+deal_ii_setup_target(benchmark_3d)

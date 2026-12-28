@@ -1,0 +1,33 @@
+#!/bin/bash
+#PBS -N ns-weak
+#PBS -q scalability
+#PBS -l select=1:ncpus=96:mem=64gb:host=gpu01
+#PBS -l walltime=00:30:00
+#PBS -j oe
+# -j oe Merge stdout and stderr into one file
+
+# Weak scaling, 1, 4 and 16 processes, each mesh has 4 times more cells than the previous one
+# The DoFs of each process stay almost the same, so the ideal time is constant
+# 96 cpus are almost the whole node, so other jobs can not slow down the solver much
+# To use another node change  host=gpu01  above
+# Generate the meshes first, from the project root:  ./build.sh
+# Submit from the project root:  qsub jobs/weak.pbs
+# Results go to  results/<jobid>/, the settings are at the top of jobs/scaling.sh
+
+cd "$PBS_O_WORKDIR" || exit 1
+OUTDIR="$PBS_O_WORKDIR/results/${PBS_JOBID%%.*}"
+mkdir -p "$OUTDIR"
+
+# Redirect standard output (stdout) and standard error (stderr) to log file
+exec > "$OUTDIR/run.log" 2>&1
+
+echo "Job $PBS_JOBID on $(hostname), started $(date)"
+lscpu
+
+# Starts the container and runs all the cases, one after the other
+apptainer exec --cleanenv ~/amsc_mk_2025.sif bash "$PBS_O_WORKDIR/jobs/scaling.sh" weak "$OUTDIR"
+status=$?
+
+# Prints exit code and send it to PBS
+echo "Finished $(date) with exit status $status"
+exit $status

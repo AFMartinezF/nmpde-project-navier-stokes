@@ -36,15 +36,15 @@ lscpu
 echo "Node: $(hostname -s)" | tee "$OUTDIR/serial-2D.log" > "$OUTDIR/serial-3D.log"
 
 # Starts the container, compiles the code, and runs the two cases at the same time
-# Each case uses 1 thread
+# Each case uses 1 process with 1 thread, without mpirun the two cases can crash each other
 apptainer exec --cleanenv ~/amsc_mk_2025.sif bash -c "
   source /u/sw/etc/profile.d/mk.sh && module load gcc-glibc dealii
   export OMP_NUM_THREADS=1
   cmake -S $PROJECT -B $PROJECT/build && make -C $PROJECT/build -j2 || exit 1
-  cd $OUTDIR/2D && $PROJECT/build/benchmark \
+  cd $OUTDIR/2D && mpirun -n 1 --bind-to none $PROJECT/build/benchmark \
     $PROJECT/mesh/mesh_2D_coarse_0.015_fine_0.005.msh $DT $STEPS_2D >> ../serial-2D.log 2>&1 &
   pid_2D=\$!
-  cd $OUTDIR/3D && $PROJECT/build/benchmark_3d \
+  cd $OUTDIR/3D && mpirun -n 1 --bind-to none $PROJECT/build/benchmark_3d \
     $PROJECT/mesh/mesh_3D_coarse_0.06_fine_0.03.msh $DT $STEPS_3D >> ../serial-3D.log 2>&1 &
   pid_3D=\$!
   status=0

@@ -331,8 +331,8 @@ void NavierStokes<dim>::assemble_time_step(const unsigned int time_step){
         cell_rhs(i) -=
           (1 - theta) * nu_loc * dealii::scalar_product(w_grad, grad_v) * fe_values.JxW(q);
 
-        // Transport term
-        cell_rhs(i) -= (1 - theta) * dealii::scalar_product(w_grad * z, v) * fe_values.JxW(q);
+        // Transport term, with w because using z here makes the solution unstable
+        cell_rhs(i) -= (1 - theta) * dealii::scalar_product(w_grad * w, v) * fe_values.JxW(q);
       }
     }
 

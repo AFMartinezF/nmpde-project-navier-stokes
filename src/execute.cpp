@@ -3,8 +3,8 @@
 // Runs the full 2D simulation
 // Usage: ./execute [mesh_file] [output_dir]
 int main(int argc, char *argv[]){
-  // Use a single thread, so the timings are a true serial reference
-  dealii::MultithreadInfo::set_thread_limit(1);
+  // Start MPI, it is closed automatically at the end, each process uses 1 thread
+  dealii::Utilities::MPI::MPI_InitFinalize mpi_init(argc, argv, 1);
 
   constexpr unsigned int dim = 2;
 

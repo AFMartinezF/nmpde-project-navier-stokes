@@ -3,7 +3,8 @@
 
 #include "Preconditioners.hpp"
 
-#include <deal.II/base/multithread_info.h>
+#include <deal.II/base/conditional_ostream.h>
+#include <deal.II/base/mpi.h>
 #include <deal.II/base/quadrature_lib.h>
 #include <deal.II/base/table.h>
 #include <deal.II/base/timer.h>
@@ -103,8 +104,13 @@ public:
   void output_forces(const unsigned int time_step) const;
 
 protected:
+  // Prints only on process 0, so each message appears once
+  dealii::ConditionalOStream pcout{
+    std::cout, dealii::Utilities::MPI::this_mpi_process(MPI_COMM_WORLD) == 0};
+
   // Measures the wall time of each section, prints a summary table when the program ends
-  mutable dealii::TimerOutput timer{std::cout, dealii::TimerOutput::summary,
+  // The time of a section is the one of the slowest process
+  mutable dealii::TimerOutput timer{MPI_COMM_WORLD, pcout, dealii::TimerOutput::summary,
                                     dealii::TimerOutput::wall_times};
 
   // Name of the mesh

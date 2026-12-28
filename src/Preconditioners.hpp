@@ -58,6 +58,40 @@ namespace Preconditioners {
     std::unique_ptr<dealii::TrilinosWrappers::SolverDirect> solver;
   };
 
+  // Algebraic multigrid (AMG) of the Trilinos library, an approximate solver that runs in parallel
+  // It corrects the solution with smaller versions of the matrix, called levels
+  // The matrix must exist as long as this object
+  class MultigridSolver {
+  public:
+    // Build the levels of the matrix
+    void initialize(const dealii::TrilinosWrappers::SparseMatrix &A){
+      // Default options for symmetric positive definite matrices, S is one of them
+      Teuchos::ParameterList params;
+      ML_Epetra::SetDefaults("SA", params);
+
+      // Smooth the error on each level, before and after going to the smaller one
+      params.set("smoother: type", "symmetric Gauss-Seidel");
+      params.set("smoother: pre or post", "both");
+
+      // Direct LU factorization on the smallest level
+      params.set("coarse: type", "Amesos-KLU");
+
+      // Do not print the details of the levels
+      params.set("ML output", 0);
+
+      amg.initialize(A, params);
+    }
+
+    // Compute dst, an approximation of A^{-1} src
+    void vmult(dealii::TrilinosWrappers::MPI::Vector &dst,
+               const dealii::TrilinosWrappers::MPI::Vector &src) const {
+      amg.vmult(dst, src);
+    }
+
+  private:
+    dealii::TrilinosWrappers::PreconditionAMG amg;
+  };
+
   // Inverse of the diagonal of F, each process computes the rows that it owns
   inline void inverse_diagonal(dealii::TrilinosWrappers::MPI::Vector &Dinv,
                                const dealii::TrilinosWrappers::SparseMatrix &F){
@@ -73,7 +107,7 @@ namespace Preconditioners {
     v.reinit(A.locally_owned_range_indices(), A.get_mpi_communicator());
   }
 
-  // Approximate SIMPLE, ILU for F and direct LU factorization for the Schur complement S
+  // Approximate SIMPLE, ILU for F and algebraic multigrid for the Schur complement S
   class ApproxSimplePreconditioner {
   public:
     void initialize(const dealii::TrilinosWrappers::SparseMatrix &F_,
@@ -109,7 +143,7 @@ namespace Preconditioners {
       tmp_p -= src.block(1);
       add_time_to("B and Bt products");
       prec_S.vmult(dst.block(1), tmp_p);
-      add_time_to("LU solves");
+      add_time_to("AMG solves");
 
       // 3. u = u* - D^{-1} B^T dp
       Bt->vmult(tmp_u, dst.block(1));
@@ -125,7 +159,7 @@ namespace Preconditioners {
     dealii::TrilinosWrappers::PreconditionILU prec_F;
     dealii::TrilinosWrappers::MPI::Vector Dinv;
     dealii::TrilinosWrappers::SparseMatrix S;
-    DirectSolver prec_S;
+    MultigridSolver prec_S;
 
     mutable dealii::TrilinosWrappers::MPI::Vector tmp_u, tmp_p;
   };

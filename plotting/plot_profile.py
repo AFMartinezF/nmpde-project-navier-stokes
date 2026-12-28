@@ -20,6 +20,7 @@ OTHER = ("Other (setup, output...)", "#b8b8b8", "#191919")
 INK = "#191919"
 
 # Parts of the two largest sections, name in the log and name in the plot
+# S is solved with LU in the serial code and with AMG in the parallel code, each log has only one
 PARTS = {"assemble transport": [("shape functions", "Shape functions"),
                                 ("old solution", "Old solution at quadrature points"),
                                 ("local matrix and rhs", "Local matrix and right-hand side"),
@@ -27,6 +28,7 @@ PARTS = {"assemble transport": [("shape functions", "Shape functions"),
          "GMRES solve": [("system matrix products", "Products with the system matrix"),
                          ("ILU solves", "Preconditioner: ILU of F"),
                          ("LU solves", "Preconditioner: LU of S"),
+                         ("AMG solves", "Preconditioner: AMG of S"),
                          ("B and Bt products", "Preconditioner: products with B, Bᵀ"),
                          ("orthogonalization", "Orthogonalization and vectors")]}
 
@@ -41,7 +43,7 @@ def plot_parts(cases, folder):
     for ax, (name, run, parts) in zip(axes[0], cases):
         y, ticks, labels = 0, [], []
         for section, label, color, _ in SECTIONS[:2]:
-            bars = [(text, parts[key]) for key, text in PARTS[section]]
+            bars = [(text, parts[key]) for key, text in PARTS[section] if key in parts]
             section_share = 100 * run[section] / run["total"]
             ax.text(0.4, y, f"{label}, {section_share:.0f}%", va="center", color=INK, fontsize=11,
                     fontweight="bold")

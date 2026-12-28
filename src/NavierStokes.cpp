@@ -10,21 +10,22 @@ void NavierStokes<dim>::setup(){
   pcout << "===============================================" << std::endl;
   pcout << "Initializing the mesh" << std::endl;
 
-  // Read the mesh from the file
+  // Every process reads the whole mesh from the file in a temporary object
+  dealii::Triangulation<dim> full_mesh;
   dealii::GridIn<dim> grid_in;
-  grid_in.attach_triangulation(mesh);
+  grid_in.attach_triangulation(full_mesh);
 
   std::ifstream mesh_file(mesh_file_name);
   grid_in.read_msh(mesh_file);
 
-  pcout << "  Number of elements = " << mesh.n_active_cells() << std::endl;
+  pcout << "  Number of elements = " << full_mesh.n_active_cells() << std::endl;
 
   // Count the faces of each boundary and the cells of each material
   std::map<dealii::types::boundary_id, unsigned int> boundary_count;
   std::map<dealii::types::material_id, unsigned int> material_count;
 
   for (const typename dealii::Triangulation<dim>::active_cell_iterator &cell :
-       mesh.active_cell_iterators()){
+       full_mesh.active_cell_iterators()){
     ++material_count[cell->material_id()];
     for (const typename dealii::Triangulation<dim>::face_iterator &face : cell->face_iterators())
       if (face->at_boundary()) ++boundary_count[face->boundary_id()];
@@ -37,6 +38,15 @@ void NavierStokes<dim>::setup(){
   pcout << "  Material IDs (id: #cells)" << std::endl;
   for (const std::pair<const dealii::types::material_id, unsigned int> &entry : material_count)
     pcout << "    " << entry.first << ": " << entry.second << std::endl;
+
+  // Split the cells in one part for each process, with few faces between the parts
+  // Then each process keeps only its cells and the ones that touch them (ghost cells)
+  const unsigned int mpi_size = dealii::Utilities::MPI::n_mpi_processes(MPI_COMM_WORLD);
+  dealii::GridTools::partition_triangulation(mpi_size, full_mesh);
+  mesh.create_triangulation(
+    dealii::TriangulationDescription::Utilities::create_description_from_triangulation(
+      full_mesh, MPI_COMM_WORLD));
+  pcout << "  Number of processes = " << mpi_size << std::endl;
 
   pcout << "-----------------------------------------------" << std::endl;
   pcout << "Initializing the finite element space" << std::endl;
@@ -159,6 +169,9 @@ void NavierStokes<dim>::assemble(){
   // Assemble the time independent component of the system matrix
   for (const typename dealii::DoFHandler<dim>::active_cell_iterator &cell :
        dof_handler.active_cell_iterators()){
+    // Each process works only on its own cells
+    if (!cell->is_locally_owned()) continue;
+
     fe_values.reinit(cell);
 
     cell_matrix = 0.0;
@@ -272,6 +285,9 @@ void NavierStokes<dim>::assemble_time_step(const unsigned int time_step){
   // Compute the transport matrix and the time-dependent right-hand side
   for (const typename dealii::DoFHandler<dim>::active_cell_iterator &cell :
        dof_handler.active_cell_iterators()){
+    // Each process works only on its own cells
+    if (!cell->is_locally_owned()) continue;
+
     fe_values.reinit(cell);
     add_time_to("shape functions");
     cell_transport = 0.0;
@@ -479,6 +495,9 @@ dealii::Tensor<1, dim> NavierStokes<dim>::compute_forces(
 
   for (const typename dealii::DoFHandler<dim>::active_cell_iterator &cell :
        dof_handler.active_cell_iterators()){
+    // Each process works only on its own cells
+    if (!cell->is_locally_owned()) continue;
+
     for (unsigned int face = 0; face < cell->n_faces(); ++face){
       // Only consider the faces of the cylinder
       if (cell->face(face)->at_boundary() && cell->face(face)->boundary_id() == cylinder_id){

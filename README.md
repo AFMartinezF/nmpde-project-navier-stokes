@@ -51,7 +51,7 @@ make -f mesh_gen/Makefile mesh DIM=3 PAIRS="0.1 0.05 0.08 0.04"
 
 ## Compiling
 
-To execute the code, you need CMake, an MPI compiler, Boost (>=1.72) and deal.II (>=9.3.1) built with UMFPACK and Trilinos. The code is serial, the MPI compiler is only needed because deal.II is built with MPI. These could be installed directly on your system, or you can use the Apptainer container `amsc_mk_2025.sif` used on the course labs:
+To execute the code, you need CMake, an MPI compiler, Boost (>=1.72) and deal.II (>=9.3.1) built with UMFPACK and Trilinos. The code is parallel and uses MPI. These could be installed directly on your system, or you can use the Apptainer container `amsc_mk_2025.sif` used on the course labs:
 
 ```bash
 $ apptainer shell /path/to/amsc_mk_2025.sif
@@ -67,7 +67,12 @@ $ cd ..
 ```
 
 ## Executing
-The executables are created in the `build` folder. Run them from the project root.
+The executables are created in the `build` folder. All of them run in parallel with `mpirun -n <processes>`. Each process uses 1 thread, set `OMP_NUM_THREADS=1` so the linear algebra libraries do the same. Run them from the project root.
+
+```bash
+$ export OMP_NUM_THREADS=1
+$ mpirun -n 4 ./build/execute [mesh_file] [output_dir]
+```
 
 ### `execute`
 Solves the 2D Navier-Stokes problem. The `.vtu` files, the `.pvd` file and `forces.csv` are saved in the output directory.
@@ -76,16 +81,16 @@ $ ./build/execute [mesh_file] [output_dir]
 ```
 
 ### `benchmark`
-Solves the same 2D problem for a few time steps and prints the wall time of each section. The code is serial and uses 1 thread, set `OMP_NUM_THREADS=1` so the linear algebra libraries do the same. The output files are saved in the current directory.
+Solves the same 2D problem for a few time steps and prints the wall time of each section. The output files are saved in the current directory.
 ```bash
 $ mkdir -p results/benchmark && cd results/benchmark
-$ ../../build/benchmark ../../mesh/mesh_2D_coarse_0.03_fine_0.01.msh 0.01 10
+$ mpirun -n 4 ../../build/benchmark ../../mesh/mesh_2D_coarse_0.03_fine_0.01.msh 0.01 10
 ```
 
 `benchmark_3d` is the same program for the 3D problem and 3D meshes.
 
 ### `jobs/run.pbs`
-Measures the serial time T* and the time of each section on the cluster, with a 2D and a 3D mesh. It also compiles the code. Generate the two meshes, submit the job, and create the plot when it finishes:
+Measures the total time and the time of each section on the cluster with 1 process, with a 2D and a 3D mesh. It also compiles the code. Generate the two meshes, submit the job, and create the plot when it finishes:
 ```bash
 make -f mesh_gen/Makefile mesh DIM=2 PAIRS="0.015 0.005"
 make -f mesh_gen/Makefile mesh DIM=3 PAIRS="0.06 0.03"

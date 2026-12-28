@@ -10,6 +10,8 @@
 #include <deal.II/base/table.h>
 #include <deal.II/base/timer.h>
 
+#include <deal.II/distributed/fully_distributed_tria.h>
+
 #include <deal.II/dofs/dof_handler.h>
 #include <deal.II/dofs/dof_renumbering.h>
 #include <deal.II/dofs/dof_tools.h>
@@ -19,7 +21,9 @@
 #include <deal.II/fe/fe_values.h>
 
 #include <deal.II/grid/grid_in.h>
+#include <deal.II/grid/grid_tools.h>
 #include <deal.II/grid/tria.h>
+#include <deal.II/grid/tria_description.h>
 
 #include <deal.II/lac/affine_constraints.h>
 #include <deal.II/lac/block_sparsity_pattern.h>
@@ -173,8 +177,8 @@ protected:
   void solve_with(dealii::SolverGMRES<dealii::TrilinosWrappers::MPI::BlockVector> &solver,
                   const PreconditionerType &preconditioner);
 
-  // Mesh
-  dealii::Triangulation<dim> mesh;
+  // Mesh, each process stores only its cells and the ghost cells around them
+  dealii::parallel::fullydistributed::Triangulation<dim> mesh{MPI_COMM_WORLD};
 
   // Velocity finite element space
   std::unique_ptr<dealii::FiniteElement<dim>> fe_vel;

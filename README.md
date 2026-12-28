@@ -100,7 +100,10 @@ make -f mesh_gen/Makefile mesh DIM=3 PAIRS="0.06 0.03"
 qsub jobs/run.pbs
 python3 plotting/plot_profile.py results/<jobid>
 ```
-The plot is saved as `results/<jobid>/profile.png`.
+The plots are saved as `results/<jobid>/profile.png` and `results/<jobid>/profile_parts.png`. To see the same plots for any other run, also with more processes, give its log. With several logs they are compared:
+```bash
+python3 plotting/plot_profile.py results/<strong jobid>/2D/strong-serial.log results/<strong jobid>/2D/strong-n16.log
+```
 
 ### `jobs/strong.pbs` and `jobs/weak.pbs`
 Measure how the time changes with more processes. They only run `benchmark` and `benchmark_3d` with different inputs, the solver is not modified.

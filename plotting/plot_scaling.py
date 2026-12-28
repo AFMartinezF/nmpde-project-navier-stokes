@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Reads the logs of a scaling job, writes scaling.csv and the plots in the same folder
-# Usage:  python3 plotting/plot_scaling.py results/<jobid>
+# Usage:  python3 plotting/plot_scaling.py results/<jobid>/2D
 import csv
 import re
 import sys
@@ -9,9 +9,22 @@ from pathlib import Path
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from matplotlib.ticker import LogLocator
 
-COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
-GRAY = "#666666"
+INK, GRAY = "#222222", "#8a8a8a"
+MAIN = "#257de0"
+# The sections of the logs are joined in three groups, with the same colors in all the plots
+GROUPS = {"GMRES solve": "#257de0", "assemble": "#f47230", "other": "#8a8a8a"}
+
+# Style similar to theme_bw of ggplot2, with a serif font
+plt.rcParams.update({
+    "font.family": "DejaVu Serif", "mathtext.fontset": "cm", "font.size": 11, "text.color": INK,
+    "axes.edgecolor": "#555555", "axes.linewidth": 0.7, "axes.labelcolor": INK,
+    "axes.labelsize": 12, "axes.labelweight": "bold", "axes.titlesize": 12, "axes.titlepad": 10,
+    "axes.grid": True, "axes.axisbelow": True, "grid.color": "#ebebeb", "grid.linewidth": 0.8,
+    "xtick.color": "#555555", "ytick.color": "#555555", "xtick.labelcolor": INK,
+    "ytick.labelcolor": INK, "legend.frameon": False, "legend.fontsize": 9.5,
+    "lines.linewidth": 1.8, "lines.markersize": 7, "lines.markeredgecolor": "white"})
 
 
 def read_log(path):
@@ -30,81 +43,98 @@ def read_log(path):
     return {**run, **sections}
 
 
-def make_axes(title, panels):
-    fig, axes = plt.subplots(1, panels, figsize=(5 * panels, 4.2), layout="constrained")
-    fig.suptitle(title)
-    for ax in axes:
+# Time of each group, "assemble" has the transport term and the constant matrices
+def group_times(run):
+    solve = run["GMRES solve"]
+    assemble = run["assemble transport"] + run["assemble constant matrices"]
+    return {"GMRES solve": solve, "assemble": assemble, "other": run["total"] - solve - assemble}
+
+
+def make_axes(title, ylabels):
+    fig, axes = plt.subplots(1, len(ylabels), figsize=(4.7 * len(ylabels), 4.2),
+                             layout="constrained")
+    fig.get_layout_engine().set(wspace=0.05)
+    fig.suptitle(title, fontsize=15)
+    for ax, ylabel in zip(axes, ylabels):
         ax.set_xscale("log", base=2)
         ax.set_xlabel("MPI processes")
-        ax.grid(color="#e5e5e5", linewidth=0.8)
-        ax.set_axisbelow(True)
-        ax.spines[["top", "right"]].set_visible(False)
+        ax.set_ylabel(ylabel)
     return fig, axes
 
 
-def finish(fig, axes, processes, path):
+def finish(fig, axes, runs, path, show_dofs=False):
+    labels = [str(run["processes"]) for run in runs]
+    if show_dofs:
+        labels = [f"{run['processes']}\n{run['dofs'] / 1000:.0f}k DoFs" for run in runs]
     for ax in axes:
-        ax.set_xticks(processes, [str(p) for p in processes])
+        ax.set_xticks([run["processes"] for run in runs], labels)
         ax.minorticks_off()
-        ax.legend(frameon=False, fontsize=8)
+        ax.margins(x=0.1)
     fig.savefig(path, dpi=200)
     print(f"Created {path}")
 
 
-def plot_strong(runs, serial, sections, folder):
+def plot_efficiency(ax, processes, efficiency, formula):
+    ax.axhline(1.0, linestyle="--", color=GRAY, linewidth=1.2, label="Ideal")
+    ax.plot(processes, efficiency, "o-", color=MAIN, label=f"Measured, ${formula}$")
+    ax.set_ylim(0, 1.08)
+    ax.legend(loc="lower left")
+
+
+def plot_times(ax, processes, runs):
+    for name, color in GROUPS.items():
+        ax.plot(processes, [group_times(run)[name] for run in runs], "o-", color=color, label=name)
+    ax.legend(loc="center left", bbox_to_anchor=(1.0, 0.5))
+
+
+# The speedup uses T*, the time of the serial code, and the efficiency uses T1, the time of the
+# MPI code with 1 process
+def plot_strong(runs, serial, folder):
     processes = [run["processes"] for run in runs]
     times = [run["total"] for run in runs]
-    fig, axes = make_axes(f"Strong scaling, {runs[0]['dofs']:,} DoFs", 3)
+    title = f"Strong scaling, {runs[0]['dofs']:,} DoFs"
+    fig, axes = make_axes(title, ["Speedup", "Efficiency", "Time (s)"])
 
-    references = [("T1 / Tp (MPI code on 1 process)", times[0])]
-    if serial:
-        references.append(("T* / Tp (original serial code)", serial["total"]))
-    for (label, reference), color in zip(references, COLORS):
-        speedup = [reference / time for time in times]
-        efficiency = [s / p for s, p in zip(speedup, processes)]
-        axes[0].plot(processes, speedup, "o-", color=color, linewidth=2, label=label)
-        axes[1].plot(processes, efficiency, "o-", color=color, linewidth=2, label=label)
-    axes[0].plot(processes, processes, "--", color=GRAY, label="Ideal")
-    axes[1].axhline(1.0, linestyle="--", color=GRAY, label="Ideal")
+    # Without the serial code the speedup also uses T1
+    reference, symbol = (serial["total"], "T^*") if serial else (times[0], "T_1")
+    axes[0].plot(processes, processes, "--", color=GRAY, linewidth=1.2, label="Ideal")
+    axes[0].plot(processes, [reference / time for time in times], "o-", color=MAIN,
+                 label=f"Measured, ${symbol} / T_p$")
     axes[0].set_yscale("log", base=2)
     axes[0].yaxis.set_major_formatter("{x:g}")
-    axes[0].set_title("Speedup")
-    axes[1].set_ylim(bottom=0)
-    axes[1].set_title("Efficiency")
+    axes[0].legend(loc="upper left")
 
-    for name, color in zip(sections, COLORS):
-        axes[2].plot(processes, [run[name] for run in runs], "o-", color=color, linewidth=2,
-                     label=name)
+    efficiency = [times[0] / (p * time) for p, time in zip(processes, times)]
+    plot_efficiency(axes[1], processes, efficiency, "T_1 / (p\\,T_p)")
+
     axes[2].set_yscale("log")
-    axes[2].set_title("Time per section (s)")
-    finish(fig, axes, processes, folder / "strong.png")
+    axes[2].yaxis.set_major_locator(LogLocator(subs=(1, 3)))
+    axes[2].yaxis.set_major_formatter("{x:g}")
+    plot_times(axes[2], processes, runs)
+    finish(fig, axes, runs, folder / "strong.png")
 
 
 def plot_weak(runs, folder):
     processes = [run["processes"] for run in runs]
     times = [run["total"] for run in runs]
-    iteration_times = [run["GMRES solve"] / run["gmres_iterations"] for run in runs]
-    dofs_per_process = runs[0]["dofs"] // processes[0]
-    fig, axes = make_axes(f"Weak scaling, about {dofs_per_process:,} DoFs per process", 2)
+    title = f"Weak scaling, about {runs[0]['dofs'] / 1000:.0f}k DoFs per process"
+    fig, axes = make_axes(title, ["GMRES iterations", "Efficiency", "Time (s)"])
 
-    for label, values, color in [("Total time", times, COLORS[0]),
-                                 ("Time per GMRES iteration", iteration_times, COLORS[1])]:
-        axes[0].plot(processes, [values[0] / value for value in values], "o-", color=color,
-                     linewidth=2, label=label)
-    axes[0].axhline(1.0, linestyle="--", color=GRAY, label="Ideal")
+    axes[0].plot(processes, [run["gmres_iterations"] for run in runs], "o-", color=MAIN)
     axes[0].set_ylim(bottom=0)
-    axes[0].set_title("Efficiency")
 
-    axes[1].plot(processes, [run["gmres_iterations"] for run in runs], "o-", color=COLORS[0],
-                 linewidth=2, label="All time steps")
-    axes[1].set_ylim(bottom=0)
-    axes[1].set_title("GMRES iterations")
-    finish(fig, axes, processes, folder / "weak.png")
+    plot_efficiency(axes[1], processes, [times[0] / time for time in times], "T_1 / T_p")
+
+    axes[2].axhline(times[0], linestyle="--", color=GRAY, linewidth=1.2, label="ideal total")
+    axes[2].plot(processes, times, "o-", color=INK, label="total")
+    plot_times(axes[2], processes, runs)
+    axes[2].set_ylim(bottom=0)
+    finish(fig, axes, runs, folder / "weak.png", show_dofs=True)
 
 
 def main():
     if len(sys.argv) != 2:
-        sys.exit("Usage: python3 plotting/plot_scaling.py results/<jobid>")
+        sys.exit("Usage: python3 plotting/plot_scaling.py results/<jobid>/2D")
     folder = Path(sys.argv[1])
     logs = [path for path in folder.glob("*.log") if path.name != "run.log"]
     runs = [run for run in map(read_log, logs) if run]
@@ -123,7 +153,7 @@ def main():
     weak = [run for run in runs if run["test"] == "weak"]
     serial = next((run for run in runs if run["test"] == "strong-serial"), None)
     if strong and strong[0]["processes"] == 1:
-        plot_strong(strong, serial, list(strong[0])[5:], folder)
+        plot_strong(strong, serial, folder)
     if weak and weak[0]["processes"] == 1:
         plot_weak(weak, folder)
 

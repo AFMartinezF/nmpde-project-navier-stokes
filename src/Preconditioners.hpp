@@ -1,24 +1,23 @@
 #ifndef PRECONDITIONERS_HPP
 #define PRECONDITIONERS_HPP
 
-#include <deal.II/lac/block_vector.h>
+#include <deal.II/base/index_set.h>
+
 #include <deal.II/lac/precondition.h>
-#include <deal.II/lac/sparse_ilu.h>
-#include <deal.II/lac/sparse_matrix.h>
+#include <deal.II/lac/solver_control.h>
 #include <deal.II/lac/trilinos_parallel_block_vector.h>
 #include <deal.II/lac/trilinos_precondition.h>
+#include <deal.II/lac/trilinos_solver.h>
 #include <deal.II/lac/trilinos_sparse_matrix.h>
 #include <deal.II/lac/trilinos_vector.h>
-#include <deal.II/lac/vector.h>
 
 #include <Teuchos_ParameterList.hpp>
 #include <ml_MultiLevelPreconditioner.h>
-#include <umfpack.h>
 
 #include <chrono>
 #include <map>
+#include <memory>
 #include <string_view>
-#include <vector>
 
 // Seconds spent in each small part of the solver, TimerOutput is too slow to measure them
 inline std::map<std::string_view, double> part_seconds;
@@ -38,109 +37,67 @@ namespace Preconditioners {
   // Available preconditioners
   enum class Type { Identity, SIMPLE, aSIMPLE, aYosida };
 
-  // Direct LU solver, calls the UMFPACK library without its iterative refinement
-  // The refinement makes each solve about 4 times slower and a preconditioner does not need it,
-  // the deal.II class SparseDirectUMFPACK has no option to turn it off
+  // Direct LU solver of the Trilinos library, the matrix must exist as long as this object
   class DirectSolver {
   public:
-    DirectSolver() = default;
-    DirectSolver(const DirectSolver &) = delete;
-    DirectSolver &operator=(const DirectSolver &) = delete;
-    ~DirectSolver(){ umfpack_dl_free_numeric(&numeric); }
-
-    // Copy the matrix to the column format of UMFPACK and factorize it
-    void initialize(const dealii::SparseMatrix<double> &A){
-      std::vector<SuiteSparse_long> rows, cols;
-      std::vector<double> entries;
-      for (unsigned int i = 0; i < A.m(); ++i)
-        for (dealii::SparseMatrix<double>::const_iterator entry = A.begin(i); entry != A.end(i);
-             ++entry){
-          rows.push_back(i);
-          cols.push_back(entry->column());
-          entries.push_back(entry->value());
-        }
-
-      const SuiteSparse_long n = A.m();
-      col_start.resize(n + 1);
-      row_index.resize(entries.size());
-      values.resize(entries.size());
-      int status = umfpack_dl_triplet_to_col(n, n, entries.size(), rows.data(), cols.data(),
-                                             entries.data(), col_start.data(), row_index.data(),
-                                             values.data(), nullptr);
-      AssertThrow(status == UMFPACK_OK, dealii::ExcMessage("UMFPACK could not copy the matrix."));
-
-      umfpack_dl_defaults(control);
-      control[UMFPACK_IRSTEP] = 0;
-
-      void *symbolic = nullptr;
-      umfpack_dl_free_numeric(&numeric);
-      status = umfpack_dl_symbolic(n, n, col_start.data(), row_index.data(), values.data(),
-                                   &symbolic, control, nullptr);
-      AssertThrow(status == UMFPACK_OK, dealii::ExcMessage("UMFPACK symbolic step failed."));
-      status = umfpack_dl_numeric(col_start.data(), row_index.data(), values.data(), symbolic,
-                                  &numeric, control, nullptr);
-      umfpack_dl_free_symbolic(&symbolic);
-      AssertThrow(status == UMFPACK_OK, dealii::ExcMessage("UMFPACK factorization failed."));
+    // Factorize the matrix
+    void initialize(const dealii::TrilinosWrappers::SparseMatrix &A){
+      solver = std::make_unique<dealii::TrilinosWrappers::SolverDirect>(control);
+      solver->initialize(A);
     }
 
     // Compute dst = A^{-1} src
-    void vmult(dealii::Vector<double> &dst, const dealii::Vector<double> &src) const {
-      const int status = umfpack_dl_solve(UMFPACK_A, col_start.data(), row_index.data(),
-                                          values.data(), dst.begin(), src.begin(), numeric,
-                                          control, nullptr);
-      AssertThrow(status == UMFPACK_OK, dealii::ExcMessage("UMFPACK solve failed."));
+    void vmult(dealii::TrilinosWrappers::MPI::Vector &dst,
+               const dealii::TrilinosWrappers::MPI::Vector &src) const {
+      solver->solve(dst, src);
     }
 
   private:
-    std::vector<SuiteSparse_long> col_start, row_index;
-    std::vector<double> values;
-    double control[UMFPACK_CONTROL];
-    void *numeric = nullptr;
+    // Required by the Trilinos class, a direct solver has no tolerance to control
+    dealii::SolverControl control;
+    std::unique_ptr<dealii::TrilinosWrappers::SolverDirect> solver;
   };
 
-  // Build S = B * diag(weights) * B^T and compute its direct LU factorization
-  inline void factorize_schur(DirectSolver &S_direct,
-                              const dealii::SparseMatrix<double> &B,
-                              const dealii::SparseMatrix<double> &Bt,
-                              const dealii::Vector<double> &weights){
-    // Empty pattern, mmult replaces it with the correct one
-    dealii::SparsityPattern S_pattern(B.m(), B.m(), 1);
-    S_pattern.compress();
-    dealii::SparseMatrix<double> S(S_pattern);
-    B.mmult(S, Bt, weights);
-    S_direct.initialize(S);
+  // Inverse of the diagonal of F, each process computes the rows that it owns
+  inline void inverse_diagonal(dealii::TrilinosWrappers::MPI::Vector &Dinv,
+                               const dealii::TrilinosWrappers::SparseMatrix &F){
+    const dealii::IndexSet owned = F.locally_owned_range_indices();
+    Dinv.reinit(owned, F.get_mpi_communicator());
+    for (const dealii::types::global_dof_index i : owned) Dinv[i] = 1.0 / F.diag_element(i);
+    Dinv.compress(dealii::VectorOperation::insert);
   }
 
-  // Inverse of the diagonal of F
-  inline dealii::Vector<double> inverse_diagonal(const dealii::SparseMatrix<double> &F){
-    dealii::Vector<double> Dinv(F.m());
-    for (unsigned int i = 0; i < F.m(); ++i) Dinv[i] = 1.0 / F.diag_element(i);
-    return Dinv;
+  // Create a vector with one entry for each row of A, distributed in the same way
+  inline void reinit_like_rows(dealii::TrilinosWrappers::MPI::Vector &v,
+                               const dealii::TrilinosWrappers::SparseMatrix &A){
+    v.reinit(A.locally_owned_range_indices(), A.get_mpi_communicator());
   }
 
   // Approximate SIMPLE, ILU for F and direct LU factorization for the Schur complement S
   class ApproxSimplePreconditioner {
   public:
-    void initialize(const dealii::SparseMatrix<double> &F_,
-                    const dealii::SparseMatrix<double> &Bt_,
-                    const dealii::SparseMatrix<double> &B_){
+    void initialize(const dealii::TrilinosWrappers::SparseMatrix &F_,
+                    const dealii::TrilinosWrappers::SparseMatrix &Bt_,
+                    const dealii::TrilinosWrappers::SparseMatrix &B_){
       Bt = &Bt_;
       B  = &B_;
 
-      // ILU(0) approximation of F^{-1}
+      // ILU(0) approximation of F^{-1}, each process uses only its own rows and columns
       prec_F.initialize(F_);
 
       // S = B D^{-1} B^T, only the first time
       if (Dinv.size() == 0){
-        Dinv = inverse_diagonal(F_);
-        factorize_schur(prec_S, B_, Bt_, Dinv);
+        inverse_diagonal(Dinv, F_);
+        B_.mmult(S, Bt_, Dinv);
+        prec_S.initialize(S);
 
-        tmp_u.reinit(F_.m());
-        tmp_p.reinit(B_.m());
+        reinit_like_rows(tmp_u, F_);
+        reinit_like_rows(tmp_p, B_);
       }
     }
 
-    void vmult(dealii::BlockVector<double> &dst, const dealii::BlockVector<double> &src) const {
+    void vmult(dealii::TrilinosWrappers::MPI::BlockVector &dst,
+               const dealii::TrilinosWrappers::MPI::BlockVector &src) const {
       add_time_to("orthogonalization");
 
       // 1. u* = F^{-1} r_u
@@ -162,14 +119,15 @@ namespace Preconditioners {
     }
 
   private:
-    const dealii::SparseMatrix<double> *Bt = nullptr;
-    const dealii::SparseMatrix<double> *B  = nullptr;
+    const dealii::TrilinosWrappers::SparseMatrix *Bt = nullptr;
+    const dealii::TrilinosWrappers::SparseMatrix *B  = nullptr;
 
-    dealii::SparseILU<double> prec_F;
-    dealii::Vector<double> Dinv;
+    dealii::TrilinosWrappers::PreconditionILU prec_F;
+    dealii::TrilinosWrappers::MPI::Vector Dinv;
+    dealii::TrilinosWrappers::SparseMatrix S;
     DirectSolver prec_S;
 
-    mutable dealii::Vector<double> tmp_u, tmp_p;
+    mutable dealii::TrilinosWrappers::MPI::Vector tmp_u, tmp_p;
   };
 
   // Approximate SIMPLE, two-level Schwarz for F and AMG for the Schur complement S
@@ -260,9 +218,9 @@ namespace Preconditioners {
   // SIMPLE, direct LU factorization for both F and the Schur complement S
   class SimplePreconditioner {
   public:
-    void initialize(const dealii::SparseMatrix<double> &F_,
-                    const dealii::SparseMatrix<double> &Bt_,
-                    const dealii::SparseMatrix<double> &B_){
+    void initialize(const dealii::TrilinosWrappers::SparseMatrix &F_,
+                    const dealii::TrilinosWrappers::SparseMatrix &Bt_,
+                    const dealii::TrilinosWrappers::SparseMatrix &B_){
       Bt = &Bt_;
       B  = &B_;
 
@@ -271,15 +229,17 @@ namespace Preconditioners {
 
       // S = B D^{-1} B^T, only the first time
       if (Dinv.size() == 0){
-        Dinv = inverse_diagonal(F_);
-        factorize_schur(prec_S, B_, Bt_, Dinv);
+        inverse_diagonal(Dinv, F_);
+        B_.mmult(S, Bt_, Dinv);
+        prec_S.initialize(S);
 
-        tmp_u.reinit(F_.m());
-        tmp_p.reinit(B_.m());
+        reinit_like_rows(tmp_u, F_);
+        reinit_like_rows(tmp_p, B_);
       }
     }
 
-    void vmult(dealii::BlockVector<double> &dst, const dealii::BlockVector<double> &src) const {
+    void vmult(dealii::TrilinosWrappers::MPI::BlockVector &dst,
+               const dealii::TrilinosWrappers::MPI::BlockVector &src) const {
       // 1. u* = F^{-1} r_u
       prec_F.vmult(dst.block(0), src.block(0));
 
@@ -295,23 +255,24 @@ namespace Preconditioners {
     }
 
   private:
-    const dealii::SparseMatrix<double> *Bt = nullptr;
-    const dealii::SparseMatrix<double> *B  = nullptr;
+    const dealii::TrilinosWrappers::SparseMatrix *Bt = nullptr;
+    const dealii::TrilinosWrappers::SparseMatrix *B  = nullptr;
 
     DirectSolver prec_F;
-    dealii::Vector<double> Dinv;
+    dealii::TrilinosWrappers::MPI::Vector Dinv;
+    dealii::TrilinosWrappers::SparseMatrix S;
     DirectSolver prec_S;
 
-    mutable dealii::Vector<double> tmp_u, tmp_p;
+    mutable dealii::TrilinosWrappers::MPI::Vector tmp_u, tmp_p;
   };
 
   // Approximate Yosida, uses the lumped mass matrix in the Schur complement S
   class ApproxYosidaPreconditioner {
   public:
-    void initialize(const dealii::SparseMatrix<double> &F_,
-                    const dealii::SparseMatrix<double> &Bt_,
-                    const dealii::SparseMatrix<double> &B_,
-                    const dealii::Vector<double> &yosida_weights){
+    void initialize(const dealii::TrilinosWrappers::SparseMatrix &F_,
+                    const dealii::TrilinosWrappers::SparseMatrix &Bt_,
+                    const dealii::TrilinosWrappers::SparseMatrix &B_,
+                    const dealii::TrilinosWrappers::MPI::Vector &yosida_weights){
       F  = &F_;
       Bt = &Bt_;
       B  = &B_;
@@ -321,15 +282,17 @@ namespace Preconditioners {
 
       // S = dt * B * M_lumped^{-1} * B^T, only the first time
       if (tmp_u.size() == 0){
-        factorize_schur(prec_S, B_, Bt_, yosida_weights);
+        B_.mmult(S, Bt_, yosida_weights);
+        prec_S.initialize(S);
 
-        tmp_u.reinit(F_.m());
-        tmp_p.reinit(B_.m());
-        tmp_Bt_p.reinit(F_.m());
+        reinit_like_rows(tmp_u, F_);
+        reinit_like_rows(tmp_p, B_);
+        reinit_like_rows(tmp_Bt_p, F_);
       }
     }
 
-    void vmult(dealii::BlockVector<double> &dst, const dealii::BlockVector<double> &src) const {
+    void vmult(dealii::TrilinosWrappers::MPI::BlockVector &dst,
+               const dealii::TrilinosWrappers::MPI::BlockVector &src) const {
       // 1. Predict the velocity, u* = F_hat^{-1} r_u
       prec_F.vmult(dst.block(0), src.block(0));
 
@@ -346,16 +309,17 @@ namespace Preconditioners {
     }
 
   private:
-    const dealii::SparseMatrix<double> *F  = nullptr;
-    const dealii::SparseMatrix<double> *Bt = nullptr;
-    const dealii::SparseMatrix<double> *B  = nullptr;
+    const dealii::TrilinosWrappers::SparseMatrix *F  = nullptr;
+    const dealii::TrilinosWrappers::SparseMatrix *Bt = nullptr;
+    const dealii::TrilinosWrappers::SparseMatrix *B  = nullptr;
 
-    dealii::SparseILU<double> prec_F;
+    dealii::TrilinosWrappers::PreconditionILU prec_F;
+    dealii::TrilinosWrappers::SparseMatrix S;
     DirectSolver prec_S;
 
-    mutable dealii::Vector<double> tmp_u;
-    mutable dealii::Vector<double> tmp_p;
-    mutable dealii::Vector<double> tmp_Bt_p;
+    mutable dealii::TrilinosWrappers::MPI::Vector tmp_u;
+    mutable dealii::TrilinosWrappers::MPI::Vector tmp_p;
+    mutable dealii::TrilinosWrappers::MPI::Vector tmp_Bt_p;
   };
 }
 

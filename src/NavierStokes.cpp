@@ -75,6 +75,11 @@ void NavierStokes<dim>::setup(){
   dofs_per_block = dealii::DoFTools::count_dofs_per_fe_block(dof_handler, block_component);
   pcout << "  Number of DoFs = " << dof_handler.n_dofs() << std::endl;
 
+  // Find the DoFs that this process owns and the ones that it needs to read, for each block
+  block_owned_dofs    = dof_handler.locally_owned_dofs().split_by_block(dofs_per_block);
+  block_relevant_dofs =
+    dealii::DoFTools::extract_locally_relevant_dofs(dof_handler).split_by_block(dofs_per_block);
+
   pcout << "-----------------------------------------------" << std::endl;
   pcout << "Initializing the linear system" << std::endl;
   pcout << "  Initializing the sparsity pattern" << std::endl;
@@ -88,9 +93,12 @@ void NavierStokes<dim>::setup(){
   for (unsigned int c = 0; c < dim; ++c)
     coupling[c][c] = coupling[c][dim] = coupling[dim][c] = dealii::DoFTools::always;
 
-  dealii::BlockDynamicSparsityPattern dynamic_pattern(dofs_per_block, dofs_per_block);
-  dealii::DoFTools::make_sparsity_pattern(dof_handler, coupling, dynamic_pattern);
-  sparsity_pattern.copy_from(dynamic_pattern);
+  // Each process stores the rows of the DoFs that it owns
+  const unsigned int mpi_rank = dealii::Utilities::MPI::this_mpi_process(MPI_COMM_WORLD);
+  sparsity_pattern.reinit(block_owned_dofs, block_owned_dofs, block_relevant_dofs, MPI_COMM_WORLD);
+  dealii::DoFTools::make_sparsity_pattern(dof_handler, coupling, sparsity_pattern,
+                                          dealii::AffineConstraints<double>(), false, mpi_rank);
+  sparsity_pattern.compress();
 
   pcout << "  Initializing the system matrix" << std::endl;
   const_system_matrix.reinit(sparsity_pattern);
@@ -98,13 +106,15 @@ void NavierStokes<dim>::setup(){
   system_matrix.reinit(sparsity_pattern);
 
   pcout << "  Initializing the system right-hand side" << std::endl;
-  system_rhs.reinit(dofs_per_block);
-  const_system_rhs.reinit(dofs_per_block);
+  system_rhs.reinit(block_owned_dofs, MPI_COMM_WORLD);
+  const_system_rhs.reinit(block_owned_dofs, MPI_COMM_WORLD);
 
   pcout << "  Initializing the solution vectors" << std::endl;
-  solution.reinit(dofs_per_block);
-  solution_old.reinit(dofs_per_block);
-  solution_two_old.reinit(dofs_per_block);
+  solution_owned.reinit(block_owned_dofs, MPI_COMM_WORLD);
+  solution_old.reinit(block_owned_dofs, MPI_COMM_WORLD);
+  solution_two_old.reinit(block_owned_dofs, MPI_COMM_WORLD);
+  solution.reinit(block_owned_dofs, block_relevant_dofs, MPI_COMM_WORLD);
+  extrapolated_solution.reinit(block_owned_dofs, block_relevant_dofs, MPI_COMM_WORLD);
 }
 
 template <int dim>
@@ -132,7 +142,7 @@ void NavierStokes<dim>::assemble(){
   // The aYosida preconditioner also needs the velocity mass matrix
   const bool use_yosida = preconditioner_type == Preconditioners::Type::aYosida;
 
-  dealii::BlockSparseMatrix<double> mass_matrix;
+  dealii::TrilinosWrappers::BlockSparseMatrix mass_matrix;
   dealii::FullMatrix<double> cell_mass;
 
   if (use_yosida){
@@ -195,21 +205,29 @@ void NavierStokes<dim>::assemble(){
     if (use_yosida) mass_matrix.add(dof_indices, cell_mass);
   }
 
+  // Send the values added to rows of other processes to their owners
+  const_system_matrix.compress(dealii::VectorOperation::add);
+  const_system_rhs.compress(dealii::VectorOperation::add);
+  if (use_yosida) mass_matrix.compress(dealii::VectorOperation::add);
+
   // Compute dt * M_lumped^{-1} for aYosida
   if (use_yosida){
-    const dealii::SparseMatrix<double> &M = mass_matrix.block(0, 0);
-    yosida_weights.reinit(M.m());
+    const dealii::TrilinosWrappers::SparseMatrix &M = mass_matrix.block(0, 0);
+    yosida_weights.reinit(block_owned_dofs[0], MPI_COMM_WORLD);
 
-    for (unsigned int i = 0; i < M.m(); ++i){
+    for (const dealii::types::global_dof_index i : block_owned_dofs[0]){
+      // Finding the end of a row is slow in Trilinos, so it is done only once for each row
+      const dealii::TrilinosWrappers::SparseMatrix::const_iterator row_end = M.end(i);
       double row_sum = 0.0;
-      for (dealii::SparseMatrix<double>::const_iterator entry = M.begin(i);
-           entry != M.end(i); ++entry)
+      for (dealii::TrilinosWrappers::SparseMatrix::const_iterator entry = M.begin(i);
+           entry != row_end; ++entry)
         row_sum += std::abs(entry->value());
 
       AssertThrow(row_sum > 0.0, dealii::ExcMessage("Zero lumped mass matrix entry."));
 
       yosida_weights[i] = dt / row_sum;
     }
+    yosida_weights.compress(dealii::VectorOperation::insert);
   }
 }
 
@@ -233,9 +251,11 @@ void NavierStokes<dim>::assemble_time_step(const unsigned int time_step){
   std::vector<dealii::types::global_dof_index> dof_indices(dofs_per_cell);
 
   // Extrapolated solution 2 u^n - u^(n-1), used to linearize the transport term
-  dealii::BlockVector<double> interpolated_transport = solution_old;
-  interpolated_transport *= 2.0;
-  interpolated_transport.add(-1.0, solution_two_old);
+  // It is also a better initial guess for GMRES than u^n, so it stays in solution_owned
+  solution_owned = solution_old;
+  solution_owned *= 2.0;
+  solution_owned.add(-1.0, solution_two_old);
+  extrapolated_solution = solution_owned;
 
   // Old velocity and its gradient at the quadrature points of the current cell
   std::vector<dealii::Tensor<1, dim>> w_values(n_q);
@@ -257,9 +277,10 @@ void NavierStokes<dim>::assemble_time_step(const unsigned int time_step){
     cell_transport = 0.0;
     cell_rhs       = 0.0;
 
-    fe_values[velocity].get_function_values(solution_old, w_values);
-    fe_values[velocity].get_function_gradients(solution_old, w_grad_values);
-    fe_values[velocity].get_function_values(interpolated_transport, z_values);
+    // The vector solution still has the values of the previous time step
+    fe_values[velocity].get_function_values(solution, w_values);
+    fe_values[velocity].get_function_gradients(solution, w_grad_values);
+    fe_values[velocity].get_function_values(extrapolated_solution, z_values);
     add_time_to("old solution");
 
     for (unsigned int q = 0; q < n_q; ++q){
@@ -308,6 +329,11 @@ void NavierStokes<dim>::assemble_time_step(const unsigned int time_step){
     add_time_to("global matrix and rhs");
   }
 
+  // Send the values added to rows of other processes to their owners
+  transport_matrix.compress(dealii::VectorOperation::add);
+  system_rhs.compress(dealii::VectorOperation::add);
+  add_time_to("global matrix and rhs");
+
   timer.leave_subsection();
   timer.enter_subsection("build system and BCs");
 
@@ -317,9 +343,6 @@ void NavierStokes<dim>::assemble_time_step(const unsigned int time_step){
 
   // Build the right-hand side ((M/dt - (1-theta) (A + C)) u_old + F)
   system_rhs.add(1, const_system_rhs);
-
-  // The extrapolated velocity and pressure are a better initial guess for GMRES than u^n
-  solution = interpolated_transport;
 
   // Apply the boundary conditions, inlet velocity on 1 and zero velocity on the walls
   InletVelocity inlet(time_step * dt, steady);
@@ -342,8 +365,8 @@ void NavierStokes<dim>::assemble_time_step(const unsigned int time_step){
   dealii::VectorTools::interpolate_boundary_values(dof_handler, boundary_functions,
                                                    boundary_values, fe->component_mask(velocity));
 
-  dealii::MatrixTools::apply_boundary_values(boundary_values, system_matrix, solution, system_rhs,
-                                             false);
+  dealii::MatrixTools::apply_boundary_values(boundary_values, system_matrix, solution_owned,
+                                             system_rhs, false);
 
   timer.leave_subsection();
 }
@@ -351,31 +374,32 @@ void NavierStokes<dim>::assemble_time_step(const unsigned int time_step){
 template <int dim>
 template <typename PreconditionerType>
 void NavierStokes<dim>::solve_with(
-  dealii::SolverGMRES<dealii::BlockVector<double>> &solver,
+  dealii::SolverGMRES<dealii::TrilinosWrappers::MPI::BlockVector> &solver,
   const PreconditionerType &preconditioner){
   dealii::TimerOutput::Scope timer_section(timer, "GMRES solve");
 
   // The system matrix, it also measures the time of its products
   struct TimedMatrix {
-    const dealii::BlockSparseMatrix<double> &matrix;
-    void vmult(dealii::BlockVector<double> &dst, const dealii::BlockVector<double> &src) const {
+    const dealii::TrilinosWrappers::BlockSparseMatrix &matrix;
+    void vmult(dealii::TrilinosWrappers::MPI::BlockVector &dst,
+               const dealii::TrilinosWrappers::MPI::BlockVector &src) const {
       add_time_to("orthogonalization");
       matrix.vmult(dst, src);
       add_time_to("system matrix products");
     }
   };
   add_time_to("other");
-  solver.solve(TimedMatrix{system_matrix}, solution, system_rhs, preconditioner);
+  solver.solve(TimedMatrix{system_matrix}, solution_owned, system_rhs, preconditioner);
   add_time_to("orthogonalization");
 }
 
 template <int dim>
 void NavierStokes<dim>::select_preconditioner_and_solve(
-  dealii::SolverGMRES<dealii::BlockVector<double>> &solver){
+  dealii::SolverGMRES<dealii::TrilinosWrappers::MPI::BlockVector> &solver){
   // Blocks of the system matrix, F for velocity, Bt for pressure gradient, B for divergence
-  const dealii::SparseMatrix<double> &F  = system_matrix.block(0, 0);
-  const dealii::SparseMatrix<double> &Bt = system_matrix.block(0, 1);
-  const dealii::SparseMatrix<double> &B  = system_matrix.block(1, 0);
+  const dealii::TrilinosWrappers::SparseMatrix &F  = system_matrix.block(0, 0);
+  const dealii::TrilinosWrappers::SparseMatrix &Bt = system_matrix.block(0, 1);
+  const dealii::TrilinosWrappers::SparseMatrix &B  = system_matrix.block(1, 0);
 
   // Each case measures the setup of its preconditioner and then calls GMRES
   switch (preconditioner_type){
@@ -415,12 +439,16 @@ void NavierStokes<dim>::solve_time_step(const unsigned int time_step){
 
   // Initialize GMRES, it stops when the residual is 1e-10 or is reduced by a factor 1e-10
   dealii::ReductionControl solver_control(20000, 1.0e-10, 1.0e-10);
-  dealii::SolverGMRES<dealii::BlockVector<double>>::AdditionalData gmres_data(200);
+  dealii::SolverGMRES<dealii::TrilinosWrappers::MPI::BlockVector>::AdditionalData gmres_data(200);
   gmres_data.right_preconditioning = true;
-  dealii::SolverGMRES<dealii::BlockVector<double>> solver(solver_control, gmres_data);
+  dealii::SolverGMRES<dealii::TrilinosWrappers::MPI::BlockVector> solver(solver_control,
+                                                                         gmres_data);
 
   pcout << "  Solving the linear system" << std::endl;
   select_preconditioner_and_solve(solver);
+
+  // Update the copy with the ghost DoFs
+  solution = solution_owned;
 
   pcout << "  t = " << time << ", " << solver_control.last_step() << " GMRES iterations"
         << std::endl;
@@ -519,7 +547,8 @@ void NavierStokes<dim>::solve(){
   pcout << "===============================================" << std::endl;
 
   // Set up the initial condition
-  dealii::VectorTools::interpolate(dof_handler, u0, solution);
+  dealii::VectorTools::interpolate(dof_handler, u0, solution_owned);
+  solution = solution_owned;
 
   time                            = 0.0;
   unsigned int time_step          = 0;
@@ -527,14 +556,14 @@ void NavierStokes<dim>::solve(){
 
   output(time_step);
 
-  solution_old = solution;
+  solution_old = solution_owned;
 
   while (time < T - 0.5 * dt){
     ++time_step;
     time = time_step * dt;
 
     solution_two_old = solution_old;
-    solution_old     = solution;
+    solution_old     = solution_owned;
     solve_time_step(time_step);
 
     output_forces(time_step);

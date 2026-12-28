@@ -4,6 +4,7 @@
 #include "Preconditioners.hpp"
 
 #include <deal.II/base/conditional_ostream.h>
+#include <deal.II/base/index_set.h>
 #include <deal.II/base/mpi.h>
 #include <deal.II/base/quadrature_lib.h>
 #include <deal.II/base/table.h>
@@ -20,10 +21,11 @@
 #include <deal.II/grid/grid_in.h>
 #include <deal.II/grid/tria.h>
 
-#include <deal.II/lac/block_sparse_matrix.h>
+#include <deal.II/lac/affine_constraints.h>
 #include <deal.II/lac/block_sparsity_pattern.h>
-#include <deal.II/lac/block_vector.h>
 #include <deal.II/lac/solver_gmres.h>
+#include <deal.II/lac/trilinos_block_sparse_matrix.h>
+#include <deal.II/lac/trilinos_parallel_block_vector.h>
 
 #include <deal.II/numerics/data_out.h>
 #include <deal.II/numerics/matrix_tools.h>
@@ -91,7 +93,8 @@ public:
   void solve_time_step(const unsigned int time_step);
 
   // Build the selected preconditioner and solve the linear system with it
-  void select_preconditioner_and_solve(dealii::SolverGMRES<dealii::BlockVector<double>> &solver);
+  void select_preconditioner_and_solve(
+    dealii::SolverGMRES<dealii::TrilinosWrappers::MPI::BlockVector> &solver);
 
   // Advance in time from 0 to T
   void solve();
@@ -167,7 +170,7 @@ protected:
 
   // Call GMRES with a preconditioner that is already initialized
   template <typename PreconditionerType>
-  void solve_with(dealii::SolverGMRES<dealii::BlockVector<double>> &solver,
+  void solve_with(dealii::SolverGMRES<dealii::TrilinosWrappers::MPI::BlockVector> &solver,
                   const PreconditionerType &preconditioner);
 
   // Mesh
@@ -194,33 +197,45 @@ protected:
   // Number of velocity DoFs and number of pressure DoFs
   std::vector<dealii::types::global_dof_index> dofs_per_block;
 
+  // DoFs owned by this process, for each block
+  std::vector<dealii::IndexSet> block_owned_dofs;
+
+  // DoFs that this process needs to read, the owned ones and the ones of its neighbours (ghosts)
+  std::vector<dealii::IndexSet> block_relevant_dofs;
+
   // Sparsity pattern
-  dealii::BlockSparsityPattern sparsity_pattern;
+  dealii::TrilinosWrappers::BlockSparsityPattern sparsity_pattern;
 
   // Time independent part of the system matrix (mass and stiffness terms)
-  dealii::BlockSparseMatrix<double> const_system_matrix;
+  dealii::TrilinosWrappers::BlockSparseMatrix const_system_matrix;
 
   // Time independent part of the right-hand side (forcing term)
-  dealii::BlockVector<double> const_system_rhs;
+  dealii::TrilinosWrappers::MPI::BlockVector const_system_rhs;
 
   // Transport matrix
-  dealii::BlockSparseMatrix<double> transport_matrix;
+  dealii::TrilinosWrappers::BlockSparseMatrix transport_matrix;
 
   // System matrix
-  dealii::BlockSparseMatrix<double> system_matrix;
+  dealii::TrilinosWrappers::BlockSparseMatrix system_matrix;
 
   // System right-hand side
-  dealii::BlockVector<double> system_rhs;
+  dealii::TrilinosWrappers::MPI::BlockVector system_rhs;
 
-  // System solution
-  dealii::BlockVector<double> solution;
+  // System solution, only the DoFs owned by this process, GMRES writes here
+  dealii::TrilinosWrappers::MPI::BlockVector solution_owned;
 
-  // Solutions of the two previous time steps
-  dealii::BlockVector<double> solution_old;
-  dealii::BlockVector<double> solution_two_old;
+  // Solutions of the two previous time steps, only the owned DoFs
+  dealii::TrilinosWrappers::MPI::BlockVector solution_old;
+  dealii::TrilinosWrappers::MPI::BlockVector solution_two_old;
+
+  // Copy of the solution with the ghost DoFs, used to read its values in the cells
+  dealii::TrilinosWrappers::MPI::BlockVector solution;
+
+  // Extrapolated solution 2 u^n - u^(n-1) with the ghost DoFs, it linearizes the transport term
+  dealii::TrilinosWrappers::MPI::BlockVector extrapolated_solution;
 
   // Scaled inverse lumped velocity mass matrix for aYosida
-  dealii::Vector<double> yosida_weights;
+  dealii::TrilinosWrappers::MPI::Vector yosida_weights;
 
   // Preconditioners, stored here to reuse their Schur complement in all the time steps
   Preconditioners::SimplePreconditioner simple;

@@ -55,6 +55,7 @@ public:
 
   // Constructor
   NavierStokes(const std::string &mesh_file_name_,
+               const bool &steady_,
                const unsigned int &r_,
                const double &T_,
                const double &dt_,
@@ -65,6 +66,7 @@ public:
                const Preconditioners::Type preconditioner_type_,
                const std::string &output_dir_ = ".")
     : mesh_file_name(mesh_file_name_)
+    , steady(steady_)
     , r(r_)
     , T(T_)
     , dt(dt_)
@@ -116,6 +118,9 @@ protected:
   // Name of the mesh
   const std::string mesh_file_name;
 
+  // Steady boolean
+  const bool steady;
+
   // Pressure degree, the velocity degree is r + 1 (Taylor-Hood elements)
   const unsigned int r;
 
@@ -141,20 +146,23 @@ protected:
   // Inflow boundary function
   class InletVelocity : public dealii::Function<dim> {
   public:
-    InletVelocity(const double t_) : dealii::Function<dim>(dim + 1), t(t_) {}
+    InletVelocity(const double t_, const bool steady_) : dealii::Function<dim>(dim + 1), t(t_), steady(steady_) {}
 
     double value(const dealii::Point<dim> &p, const unsigned int component) const override {
       if (component != 0) return 0.0;
 
+      const double factor = (steady) ? 1.0 : std::sin(M_PI * t / 8.0);
+
       if constexpr (dim == 2)
-        return 4.0 * Um * p[1] * (H - p[1]) * std::sin(M_PI * t / 8.0) / (H * H);
+        return 4.0 * Um * p[1] * (H - p[1]) * factor / (H * H);
       else
-        return 16.0 * Um * p[1] * (H - p[1]) * p[2] * (H - p[2]) * std::sin(M_PI * t / 8.0) /
+        return 16.0 * Um * p[1] * (H - p[1]) * p[2] * (H - p[2]) * factor /
                (H * H * H * H);
     }
 
   private:
     const double t;
+    const bool steady;
   };
 
   // Call GMRES with a preconditioner that is already initialized

@@ -31,6 +31,8 @@ int main(int argc, char *argv[]){
   const unsigned int r = 1;
   const double theta   = 0.5;
   const double T       = n_steps * dt;
+  const bool steady    = true;
+
 
   // Initial condition, zero velocity and pressure
   const dealii::Functions::ZeroFunction<dim> u0(dim + 1);
@@ -43,7 +45,7 @@ int main(int argc, char *argv[]){
   const std::function<dealii::Tensor<1, dim>(const dealii::Point<dim> &)> f =
     [](const dealii::Point<dim> &){ return dealii::Tensor<1, dim>(); };
 
-  NavierStokes<dim> problem(mesh_file_name, r, T, dt, theta, nu, f, u0,
+  NavierStokes<dim> problem(mesh_file_name, steady, r, T, dt, theta, nu, f, u0,
                             Preconditioners::Type::aSIMPLE);
 
   problem.setup();

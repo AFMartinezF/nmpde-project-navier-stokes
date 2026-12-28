@@ -17,6 +17,7 @@ int main(int argc, char *argv[]){
   const double T       = 8.0;
   const double dt      = 0.01;
   const double theta   = 0.5;
+  const bool steady    = false;
   const Preconditioners::Type preconditioner_type = Preconditioners::Type::aSIMPLE;
 
   // Initial condition, zero velocity and pressure
@@ -30,7 +31,7 @@ int main(int argc, char *argv[]){
   const std::function<dealii::Tensor<1, dim>(const dealii::Point<dim> &)> f =
     [](const dealii::Point<dim> &){ return dealii::Tensor<1, dim>(); };
 
-  NavierStokes<dim> problem(mesh_file_name, r, T, dt, theta, nu, f, u0, preconditioner_type,
+  NavierStokes<dim> problem(mesh_file_name, steady, r, T, dt, theta, nu, f, u0, preconditioner_type,
                             output_dir);
 
   problem.setup();

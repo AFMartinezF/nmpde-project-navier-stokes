@@ -295,7 +295,7 @@ void NavierStokes<dim>::assemble_time_step(const unsigned int time_step){
           (1 - theta) * nu_loc * dealii::scalar_product(w_grad, grad_v) * fe_values.JxW(q);
 
         // Transport term
-        cell_rhs(i) -= (1 - theta) * dealii::scalar_product(w_grad * w, v) * fe_values.JxW(q);
+        cell_rhs(i) -= (1 - theta) * dealii::scalar_product(w_grad * z, v) * fe_values.JxW(q);
       }
     }
 
@@ -322,10 +322,11 @@ void NavierStokes<dim>::assemble_time_step(const unsigned int time_step){
   solution = interpolated_transport;
 
   // Apply the boundary conditions, inlet velocity on 1 and zero velocity on the walls
-  InletVelocity inlet(time_step * dt);
+  InletVelocity inlet(time_step * dt, steady);
   dealii::Functions::ZeroFunction<dim> zero(dim + 1);
 
   std::map<dealii::types::boundary_id, const dealii::Function<dim> *> boundary_functions;
+
   boundary_functions[1] = &inlet;
   boundary_functions[3] = &zero;
   boundary_functions[4] = &zero;

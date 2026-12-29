@@ -533,6 +533,20 @@ template <int dim>
 void NavierStokes<dim>::output_forces(const unsigned int time_step) const {
   dealii::TimerOutput::Scope timer_section(timer, "forces");
 
+  // For calculating the drag and lift coefficients based on the project descrription
+  //const double Re_ref = reference_reynolds();
+//
+  //// Drag and lift forces
+  //const dealii::Tensor<1, dim> forces = compute_forces(cylinder_id);
+  //const double FD = forces[0];
+  //const double FL = forces[1];
+//
+  //// Drag and lift coefficients
+  //const double ref_area = (dim == 2) ? D : (D * H);
+  //const double CD = FD / (U_ref * U_ref * ref_area);
+  //const double CL = FL / (U_ref * U_ref * ref_area);
+
+  // For calculating the drag and lift coefficients based on the DFG benchmark
   const double Re_ref = reference_reynolds();
 
   // Drag and lift forces
@@ -540,10 +554,12 @@ void NavierStokes<dim>::output_forces(const unsigned int time_step) const {
   const double FD = forces[0];
   const double FL = forces[1];
 
-  // Drag and lift coefficients
+  // Drag and lift coefficients (DFG benchmark)
+  const double rho = 1.0;
   const double ref_area = (dim == 2) ? D : (D * H);
-  const double CD = FD / (U_ref * U_ref * ref_area);
-  const double CL = FL / (U_ref * U_ref * ref_area);
+
+  const double CD = 2.0 * FD / (rho * U_ref * U_ref * ref_area);
+  const double CL = 2.0 * FL / (rho * U_ref * U_ref * ref_area);
 
   pcout << "  CD = " << CD << ", CL = " << CL << std::endl;
 

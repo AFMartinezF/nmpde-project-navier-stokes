@@ -266,8 +266,8 @@ void NavierStokes<dim>::assemble_time_step(const unsigned int time_step){
   // Extrapolated solution 2 u^n - u^(n-1), used to linearize the transport term
   // It is also a better initial guess for GMRES than u^n, so it stays in solution_owned
   solution_owned = solution_old;
-  solution_owned *= 2.0;
-  solution_owned.add(-1.0, solution_two_old);
+  solution_owned *= 1.5;
+  solution_owned.add(-0.5, solution_two_old);
   extrapolated_solution = solution_owned;
 
   // Old velocity and its gradient at the quadrature points of the current cell
@@ -332,7 +332,7 @@ void NavierStokes<dim>::assemble_time_step(const unsigned int time_step){
           (1 - theta) * nu_loc * dealii::scalar_product(w_grad, grad_v) * fe_values.JxW(q);
 
         // Transport term, with w because using z here makes the solution unstable
-        cell_rhs(i) -= (1 - theta) * dealii::scalar_product(w_grad * w, v) * fe_values.JxW(q);
+        cell_rhs(i) -= (1 - theta) * dealii::scalar_product(w_grad * z, v) * fe_values.JxW(q);
       }
     }
 

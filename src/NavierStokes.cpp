@@ -533,20 +533,6 @@ template <int dim>
 void NavierStokes<dim>::output_forces(const unsigned int time_step) const {
   dealii::TimerOutput::Scope timer_section(timer, "forces");
 
-  // For calculating the drag and lift coefficients based on the project descrription
-  //const double Re_ref = reference_reynolds();
-//
-  //// Drag and lift forces
-  //const dealii::Tensor<1, dim> forces = compute_forces(cylinder_id);
-  //const double FD = forces[0];
-  //const double FL = forces[1];
-//
-  //// Drag and lift coefficients
-  //const double ref_area = (dim == 2) ? D : (D * H);
-  //const double CD = FD / (U_ref * U_ref * ref_area);
-  //const double CL = FL / (U_ref * U_ref * ref_area);
-
-  // For calculating the drag and lift coefficients based on the DFG benchmark
   const double Re_ref = reference_reynolds();
 
   // Drag and lift forces
@@ -554,27 +540,46 @@ void NavierStokes<dim>::output_forces(const unsigned int time_step) const {
   const double FD = forces[0];
   const double FL = forces[1];
 
-  // Drag and lift coefficients (DFG benchmark)
+  // Reference quantities
   const double rho = 1.0;
   const double ref_area = (dim == 2) ? D : (D * H);
+  const double denom = U_ref * U_ref * ref_area;
 
-  const double CD = 2.0 * FD / (rho * U_ref * U_ref * ref_area);
-  const double CL = 2.0 * FL / (rho * U_ref * U_ref * ref_area);
+  // Project definition
+  const double CD_project = FD / denom;
+  const double CL_project = FL / denom;
 
-  pcout << "  CD = " << CD << ", CL = " << CL << std::endl;
+  // DFG benchmark definition
+  const double CD_DFG = 2.0 * FD / (rho * denom);
+  const double CL_DFG = 2.0 * FL / (rho * denom);
+
+  pcout << "  CD_project = " << CD_project
+        << ", CL_project = " << CL_project
+        << ", CD_DFG = " << CD_DFG
+        << ", CL_DFG = " << CL_DFG << std::endl;
 
   // Only process 0 writes the file
   if (!pcout.is_active()) return;
 
-  // Create a new CSV file on the first time step, append the results on the next ones
   const std::string force_path = output_dir + "/forces.csv";
-  std::ofstream force_file(force_path, time_step == 1 ? std::ios::trunc : std::ios::app);
 
-  AssertThrow(force_file.is_open(), dealii::ExcMessage("Could not open forces.csv"));
+  std::ofstream force_file(
+      force_path, time_step == 1 ? std::ios::trunc : std::ios::app);
+
+  AssertThrow(force_file.is_open(),
+              dealii::ExcMessage("Could not open forces.csv"));
 
   force_file << std::setprecision(12);
-  if (time_step == 1) force_file << "time,Re_ref,FD,FL,CD_project,CL_project\n";
-  force_file << time << "," << Re_ref << "," << FD << "," << FL << "," << CD << "," << CL << "\n";
+
+  // CSV header
+  if (time_step == 1)
+    force_file << "time,Re_ref,FD,FL,CD_project,CL_project,CD_DFG,CL_DFG\n";
+
+  // CSV data
+  force_file << time << "," << Re_ref << ","
+             << FD << "," << FL << ","
+             << CD_project << "," << CL_project << ","
+             << CD_DFG << "," << CL_DFG << "\n";
 }
 
 template <int dim>

@@ -1,81 +1,91 @@
-"""Plot the two cylinder force coefficients from one or more ns2d runs."""
+"""Plot cylinder force coefficients and archive the first input CSV alongside the figure."""
+
 import argparse
 import csv
+import shutil
+from datetime import datetime
 from pathlib import Path
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 
+# This file lives in <project root>/plotting/plot_forces.py.
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+RESULTS_DIR = PROJECT_ROOT / "results"
+
+
+def project_path(value):
+    """Resolve relative arguments from the project root and keep absolute paths."""
+    return PROJECT_ROOT / Path(value).expanduser()
+
+
 def main():
-    # Create a parser to handle command-line arguments
     parser = argparse.ArgumentParser(description=__doc__)
-
-    # Specify one or more CSV files containing the simulation results
-    parser.add_argument("files", nargs="+", type=Path, help="forces.csv files")
-
-    # Specify the starting time for the plots, allowing initial transients to be excluded
-    parser.add_argument("--from-time", type=float, default=0.0, help="first time in seconds")
-
-    # Specify the filename and location of the output figure
-    parser.add_argument("--output", type=Path, default=Path("forces.png"))
-
-    # Read the command-line arguments
+    parser.add_argument(
+        "files", nargs="*", type=project_path, default=[RESULTS_DIR / "forces.csv"],
+        help="CSV paths relative to the project root (default: results/forces.csv)",
+    )
+    parser.add_argument(
+        "--from-time", type=float, default=0.0, help="first time to plot in seconds",
+    )
+    parser.add_argument(
+        "--output", type=project_path, default=RESULTS_DIR / "forces.png",
+        help="output base path relative to the project root (default: results/forces.png)",
+    )
     args = parser.parse_args()
 
-    # Create two vertically stacked plots sharing the same time axis
-    # Top plot: Drag coefficient
-    # Bottom plot: Lift coefficient
-    fig, axes = plt.subplots(2, 1, sharex=True, figsize=(9, 6), constrained_layout=True)
-
-    # Iterate over each CSV file to compare multiple simulations
     for path in args.files:
+        if not path.is_file():
+            parser.error(f"Cannot find input CSV: {path}")
 
-        # Read the CSV file and keep only rows at or after the specified starting time
+    # Plot drag and lift on separate axes with a shared time axis.
+    fig, axes = plt.subplots(2, 1, sharex=True, figsize=(9, 6), constrained_layout=True)
+    for path in args.files:
+        print(f"Reading {path}")
         with path.open(newline="") as stream:
             rows = [r for r in csv.DictReader(stream) if float(r["time"]) >= args.from_time]
 
-        # Stop execution if no data remains after filtering
         if not rows:
             parser.error(f"{path} has no samples at or after {args.from_time} s")
 
-        # Extract the simulation time for each time step
         t = [float(r["time"]) for r in rows]
-
-        # Create a legend label using the folder name and reference Reynolds number
         label = f"{path.parent.name} (reference Re = {float(rows[0]['Re_ref']):g})"
-
-        # Plot the drag and lift coefficients against time
-        # First iteration:  axes[0] and CD
-        # Second iteration: axes[1] and CL
         for axis, key in zip(axes, ("CD", "CL")):
-
-            # Extract the corresponding coefficient from the CSV file
-            # Column names: CD_project, CL_project
             axis.plot(t, [float(r[f"{key}_project"]) for r in rows], lw=1.3, label=label)
 
-    # Set the vertical axis labels for both plots
     axes[0].set_ylabel(r"Drag coefficient $C_D$")
     axes[1].set_ylabel(r"Lift coefficient $C_L$")
-
     axes[1].set_xlabel("Time [s]")
-
-    # Set the figure title
     axes[0].set_title("Cylinder forces")
-
-    # Display the legend in the upper plot without a surrounding frame
     axes[0].legend(frameon=False)
-
-    # Add a light grid to both plots for readability
     for axis in axes:
         axis.grid(alpha=0.22)
 
-    # Create the output directory if it does not already exist
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(args.output, dpi=180) # Save the figure with a resolution of 180 dots per inch
-    plt.close(fig) # Close the figure to release memory
+    # Use the same timestamp and optional counter for both output files.
+    output_dir = args.output.parent
+    output_dir.mkdir(parents=True, exist_ok=True)
+    timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    filename = f"{args.output.stem}_{timestamp}"
+    image_path = output_dir / f"{filename}.png"
+    csv_path = output_dir / f"{filename}.csv"
 
-# Run the main function when the script is executed directly
+    counter = 1
+    while image_path.exists() or csv_path.exists():
+        image_path = output_dir / f"{filename}_{counter}.png"
+        csv_path = output_dir / f"{filename}_{counter}.csv"
+        counter += 1
+
+    fig.savefig(image_path, dpi=180)
+    plt.close(fig)
+
+    # Archive the complete first CSV, even when --from-time filters the plot.
+    shutil.copy2(args.files[0], csv_path)
+    print(f"Figure saved to {image_path}")
+    print(f"CSV saved to {csv_path}")
+
+
 if __name__ == "__main__":
     main()
